@@ -94,10 +94,10 @@ function openForm(type){
   if(type==="budget"){if(!db.budgets[f.month])db.budgets[f.month]={};db.budgets[f.month][f.category]=parseMoney(f.amount);}
   if(type==="bill"||type==="purchase"){
    const count=Math.max(1,Math.min(120,+f.installments||1));
-   const unitValue=unit?cents(unit.value):0;
    const total=cents(f.amount);
-   const base=unit&&unit.value!==""?unitValue:Math.floor(total/count);
-   const amounts=Array.from({length:count},()=>base/100);
+   const base=Math.floor(total/count);
+   const remainder=total-(base*count);
+   const amounts=Array.from({length:count},(_,i)=>(base+(i<remainder?1:0))/100);
    amounts.forEach((amount,i)=>db.bills.push({id:crypto.randomUUID(),groupId:id,title:f.title,amount,date:addMonths(f.date,i),part:i+1,count,paid:false,cardId:f.cardId||"",category:f.category||"Outros",kind:type}));
   }
   root.innerHTML="";save();

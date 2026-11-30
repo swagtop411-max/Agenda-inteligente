@@ -4,7 +4,7 @@
 "use strict";
 const SUPABASE_URL="https://emzpmnnekznhoslfpuui.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY="sb_publishable_6l2-Nhtb3ZgU_RNDeCaEdA_vVLOok1h";
-let client=null,session=null,syncBusy=false,syncTimer=null,retryTimer=null,retryCount=0,lastMessage="";
+let client=null,session=null,syncBusy=false,syncTimer=null,retryTimer=null,retryCount=0,lastMessage="",realtimeChannel=null,realtimeTimer=null,realtimeUid="";
 let syncState="checking",lastSyncAt=localStorage.getItem("agendaInteligente_lastCloudSync")||"";
 const tables=["events","cards","bills","incomes","budgets","debts","debt_payments"];
 function statusInfo(){
@@ -24,6 +24,32 @@ function scheduleRetry(){
  const delay=Math.min(30000*Math.pow(2,retryCount),300000);
  retryCount++;
  retryTimer=setTimeout(()=>syncNow(false),delay);
+}
+function stopRealtime(){
+ clearTimeout(realtimeTimer);realtimeTimer=null;
+ if(realtimeChannel&&client){client.removeChannel(realtimeChannel).catch(()=>{});}
+ realtimeChannel=null;realtimeUid="";
+}
+function scheduleRealtimeSync(){
+ clearTimeout(realtimeTimer);
+ realtimeTimer=setTimeout(()=>{realtimeTimer=null;if(session&&navigator.onLine&&!syncBusy)syncNow(false);},700);
+}
+function startRealtime(){
+ if(!session||!client||!navigator.onLine)return;
+ const uid=session.user.id;
+ if(realtimeChannel&&realtimeUid===uid)return;
+ stopRealtime();
+ let channel=client.channel("agenda-live-"+uid);
+ for(const table of tables){
+  channel=channel.on("postgres_changes",{event:"*",schema:"public",table,filter:"user_id=eq."+uid},scheduleRealtimeSync);
+ }
+ channel=channel.on("postgres_changes",{event:"*",schema:"public",table:"sync_deletions",filter:"user_id=eq."+uid},scheduleRealtimeSync);
+ realtimeUid=uid;
+ realtimeChannel=channel.subscribe(status=>{
+  if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"){
+   console.warn("Agenda Inteligente realtime:",status);
+  }
+ });
 }
 function clientReady(){
  if(client)return client;
@@ -68,7 +94,7 @@ function renderAuth(mode="login"){
  main.querySelectorAll("[data-auth-mode]").forEach(b=>b.onclick=()=>{lastMessage="";renderAuth(b.dataset.authMode);});
  const googleBtn=document.querySelector("#cloudGoogle");if(googleBtn)googleBtn.onclick=async()=>{try{const {error}=await clientReady().auth.signInWithOAuth({provider:"google",options:{redirectTo:"https://swagtop411-max.github.io/Agenda-inteligente/"}});if(error)throw error;}catch(err){message("Login Google ainda precisa ser habilitado e configurado no painel Supabase: "+(err.message||""),true);}};
  const syncBtn=document.querySelector("#cloudSyncNow");if(syncBtn)syncBtn.onclick=()=>syncNow(true);
- const out=document.querySelector("#cloudSignOut");if(out)out.onclick=async()=>{await clientReady().auth.signOut();session=null;lastMessage="Você saiu da conta. Os dados locais permanecem neste aparelho.";renderAuth();};
+ const out=document.querySelector("#cloudSignOut");if(out)out.onclick=async()=>{stopRealtime();await clientReady().auth.signOut();session=null;lastMessage="Você saiu da conta. Os dados locais permanecem neste aparelho.";renderAuth();};
 }
 function escapeHtml(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 async function getRows(table){const {data,error}=await client.from(table).select("*");if(error)throw error;return data||[];}
@@ -223,7 +249,7 @@ async function syncNow(showUI){
   console.error("Agenda Inteligente sync:",err);scheduleRetry();return false;
  }finally{syncBusy=false;if(activeView==="backup"||(showUI&&activeView==="auth"))refreshVisibleStatus();}
 }
-async function afterLogin(){if(activeView==="auth")renderAuth();await syncNow(true);}
+async function afterLogin(){if(activeView==="auth")renderAuth();startRealtime();await syncNow(true);}
 function queueSync(){
  if(!session||!client)return;
  clearTimeout(syncTimer);
@@ -238,11 +264,12 @@ setView=function(v){if(v==="auth"){activeView="auth";renderAuth();return;}origin
 document.querySelectorAll('[data-view="auth"]').forEach(b=>b.addEventListener("click",()=>{activeView="auth";renderAuth();}));
 (async function init(){
  try{client=clientReady();const {data,error}=await client.auth.getSession();if(error)throw error;session=data.session;
-  client.auth.onAuthStateChange((event,newSession)=>{session=newSession;if(event==="PASSWORD_RECOVERY"){lastMessage="Digite e salve sua nova senha abaixo.";activeView="auth";renderAuth("newpassword");}else if(newSession&&event==="SIGNED_IN"){afterLogin();}});
-  if(session){lastMessage="Conta conectada. Verificando dados na nuvem...";await syncNow(false);}
+  client.auth.onAuthStateChange((event,newSession)=>{session=newSession;if(!newSession)stopRealtime();if(event==="PASSWORD_RECOVERY"){lastMessage="Digite e salve sua nova senha abaixo.";activeView="auth";renderAuth("newpassword");}else if(newSession&&event==="SIGNED_IN"){afterLogin();}});
+  if(session){startRealtime();lastMessage="Conta conectada. Verificando dados na nuvem...";await syncNow(false);}
  }catch(err){console.warn("Supabase não inicializado:",err);}
 })();
-window.addEventListener("online",()=>{if(session){syncState="idle";lastMessage="Conexão restabelecida. Sincronizando alterações...";syncNow(true);}});
+window.addEventListener("online",()=>{if(session){startRealtime();syncState="idle";lastMessage="Conexão restabelecida. Sincronizando alterações...";syncNow(true);}});
+window.addEventListener("pagehide",()=>{clearTimeout(realtimeTimer);});
 window.addEventListener("offline",()=>{syncState="offline";lastMessage="Sem internet. As alterações ficam salvas neste aparelho até a conexão voltar.";refreshVisibleStatus();});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&session&&navigator.onLine&&!syncBusy)syncNow(false);});
 window.AgendaInteligenteCloud={sync:()=>syncNow(true),getStatus:()=>statusInfo(),getClient:()=>clientReady(),getSession:()=>session};

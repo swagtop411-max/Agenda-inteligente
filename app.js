@@ -4,7 +4,14 @@ try { db=JSON.parse(localStorage.getItem(KEY)||'{"events":[],"bills":[],"cards":
 if(!db || typeof db!=="object") db={};
 db={events:Array.isArray(db.events)?db.events:[],bills:Array.isArray(db.bills)?db.bills:[],cards:Array.isArray(db.cards)?db.cards:[],incomes:Array.isArray(db.incomes)?db.incomes:[],budgets:db.budgets&&typeof db.budgets==="object"?db.budgets:{},debts:Array.isArray(db.debts)?db.debts:[]};
 db.bills.forEach(x=>{if(!x.category)x.category="Outros";});
-let activeView="home";
+const VALID_VIEWS=["home","agenda","finance","cards","backup","account","family"];
+function readSavedView(){
+ const fromHash=String(location.hash||"").replace(/^#(?:view=)?/,"").trim();
+ if(VALID_VIEWS.includes(fromHash))return fromHash;
+ try{const saved=localStorage.getItem("agendaInteligente_activeView");if(VALID_VIEWS.includes(saved))return saved;}catch{}
+ return "home";
+}
+let activeView=readSavedView();
 const $=s=>document.querySelector(s);
 const money=n=>Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 function parseMoney(value){let raw=String(value??"").trim().replace(/R\$/gi,"").replace(/\s/g,"");if(!raw)return 0;const comma=raw.lastIndexOf(","),dot=raw.lastIndexOf(".");if(comma>=0){raw=raw.replace(/\./g,"").replace(",",".");}else if(dot>=0){const decimals=raw.length-dot-1;if(decimals===1||decimals===2)raw=raw.slice(0,dot).replace(/\./g,"")+"."+raw.slice(dot+1);else raw=raw.replace(/\./g,"");}const number=Number(raw);return Number.isFinite(number)?Math.round(number*100)/100:0;}
@@ -14,7 +21,20 @@ const fmt=d=>new Date(d+"T12:00:00").toLocaleDateString("pt-BR");
 function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function save(){localStorage.setItem(KEY,JSON.stringify(db));render();}
 function addMonths(s,n){let d=new Date(s+"T12:00:00"),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d.toISOString().slice(0,10);}
-function setView(v){if(v==="family"){activeView="family";if(window.AgendaInteligenteFamily){window.AgendaInteligenteFamily.open();}else{document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("active",b.dataset.view==="family"));$("#mainContent").innerHTML='<section class="panel"><h2>Família</h2><p class="muted">O módulo Família não carregou. Atualize a página e tente novamente.</p></section>';}return;}activeView=v;render();}
+function setView(v){
+ if(!VALID_VIEWS.includes(v))v="home";
+ activeView=v;
+ try{localStorage.setItem("agendaInteligente_activeView",v);}catch{}
+ const targetHash="#view="+v;
+ if(location.hash!==targetHash)history.replaceState(null,"",targetHash);
+ if(v==="family"){
+  if(window.AgendaInteligenteFamily)window.AgendaInteligenteFamily.open();
+  else{$("#mainContent").innerHTML='<section class="panel"><h2>Família</h2><p class="muted">O módulo Família não carregou. Atualize a página e tente novamente.</p></section>';}
+  document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("active",b.dataset.view==="family"));
+  return;
+ }
+ render();
+}
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>setView(b.dataset.view));
 const menuToggle=document.getElementById("menuToggle");
 const mainSidebar=document.querySelector(".sidebar");
@@ -459,5 +479,12 @@ document.addEventListener("change",e=>{
   };reader.readAsText(file);e.target.value="";
  }
 });
-render();
+if(activeView==="family"){
+ if(window.AgendaInteligenteFamily)window.AgendaInteligenteFamily.open();
+ else render();
+}else render();
+window.addEventListener("hashchange",()=>{
+ const hash=String(location.hash||"").replace(/^#(?:view=)?/,"").trim();
+ if(VALID_VIEWS.includes(hash)&&hash!==activeView)setView(hash);
+});
 if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));

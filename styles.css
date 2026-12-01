@@ -818,3 +818,14 @@
 .account-disclosure[open] .account-disclosure-chevron{transform:rotate(180deg)!important}
 .account-disclosure-content{border-top:1px solid #edf1f5!important;padding:18px 22px 22px!important}
 @media(max-width:520px){.account-disclosure>summary{padding:17px!important}.account-disclosure-heading strong{font-size:16px!important}.account-disclosure-content{padding:15px 17px 18px!important}}
+
+
+/* Acesso direto às contas exibidas nos avisos do painel */
+.dashboard-warning-click,.dashboard-due-link{width:100%;font:inherit;text-align:left;cursor:pointer;border:0;}
+.dashboard-warning-click{display:flex;flex-direction:column;gap:4px;}
+.dashboard-due-link{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 14px;margin-top:8px;border-radius:12px;background:rgba(255,255,255,.72);color:inherit;}
+.dashboard-due-link span{display:flex;flex-direction:column;gap:4px;}
+.dashboard-due-link small{color:var(--muted,#718096);}
+.dashboard-due-link:hover,.notice-item[data-open-bill]:hover{outline:2px solid rgba(40,120,184,.25);}
+.notice-item[data-open-bill]{width:100%;font:inherit;text-align:left;cursor:pointer;}
+.bill-focus{outline:3px solid rgba(40,120,184,.45);box-shadow:0 0 0 5px rgba(40,120,184,.12);transition:box-shadow .2s ease;}

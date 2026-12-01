@@ -39,7 +39,7 @@ function openForm(type){
   bill:{title:"Nova conta",fields:[["title","Descrição","text"],["category","Categoria","category"],["amount","Valor total (R$)","number"],["date","Primeiro vencimento","date"],["installments","Parcelas","number"]]},
   purchase:{title:"Registrar compra",fields:[["title","O que comprou?","text"],["category","Categoria","category"],["amount","Valor total da compra (R$)","number"],["installments","Parcelas","number"],["date","Primeiro vencimento","date"],["cardId","Cartão (opcional)","select"]]},
   card:{title:"Cadastrar cartão",fields:[["title","Nome do cartão","text"],["limit","Limite total (R$)","number"],["closing","Dia de fechamento","number"],["due","Dia de vencimento","number"]]},
-  income:{title:"Registrar receita",fields:[["title","Descrição da receita","text"],["amount","Valor recebido (R$)","number"],["date","Data do recebimento","date"]]},
+  income:{title:"Registrar recebimento",fields:[["incomeKind","Tipo de recebimento","incomeKind"],["title","Identificação (opcional)","text"],["amount","Valor recebido (R$)","number"],["date","Data do recebimento","date"]]},
   budget:{title:"Definir orçamento mensal",fields:[["month","Mês do orçamento","month"],["category","Categoria","category"],["amount","Limite mensal (R$)","number"]]}
  };
  const cfg=configs[type];if(!cfg){alert("Tipo de registro inválido.");return;}
@@ -47,6 +47,7 @@ function openForm(type){
  const root=$("#modalRoot");
  const fields=cfg.fields.map(([name,label,inputType])=>{
   if(inputType==="select"){const options=db.cards.map(card=>'<option value="'+esc(card.id)+'">'+esc(card.title)+'</option>').join("");return '<div class="field"><label>'+label+'</label><select name="cardId"><option value="">Sem cartão · não vincular</option>'+options+'</select>'+(db.cards.length?'':'<small class="muted">Você ainda não cadastrou cartões. É possível salvar a compra sem vínculo e cadastrar um cartão depois.</small>')+'</div>';}
+  if(inputType==="incomeKind"){return '<div class="field"><label>'+label+'</label><select name="incomeKind" required><option value="salary_05">Salário · recebimento dia 05</option><option value="salary_20">Salário · recebimento dia 20</option><option value="other">Outros recebimentos</option></select></div>';}
   if(inputType==="category"){const options=categories.map(cat=>'<option value="'+cat+'">'+cat+'</option>').join("");return '<div class="field"><label>'+label+'</label><select name="category">'+options+'</select></div>';}
   const isMoney=name==="amount"||name==="limit";
   const attrs=name==="installments"?'min="1" max="120" step="1" value="1"':((name==="closing"||name==="due")?'min="1" max="31" step="1" placeholder="1 a 31"':(isMoney?'inputmode="decimal" data-money placeholder="0,00"':(inputType==="number"?'min="0" step="0.01"':"")));
@@ -90,7 +91,7 @@ function openForm(type){
   const id=crypto.randomUUID();
   if(type==="event")db.events.push({id,...f});
   if(type==="card")db.cards.push({id,...f,limit:parseMoney(f.limit),closing:+f.closing,due:+f.due});
-  if(type==="income")db.incomes.push({id,title:f.title,amount:parseMoney(f.amount),date:f.date});
+  if(type==="income"){const incomeLabels={salary_05:"Salário · dia 05",salary_20:"Salário · dia 20",other:"Outros recebimentos"};const prefix=incomeLabels[f.incomeKind]||"Outros recebimentos";const detail=String(f.title||"").trim();db.incomes.push({id,title:detail?prefix+" · "+detail:prefix,amount:parseMoney(f.amount),date:f.date});}
   if(type==="budget"){if(!db.budgets[f.month])db.budgets[f.month]={};db.budgets[f.month][f.category]=parseMoney(f.amount);}
   if(type==="bill"||type==="purchase"){
    const count=Math.max(1,Math.min(120,+f.installments||1));

@@ -780,3 +780,20 @@
 #mainContent .push-actions button{min-height:43px;padding:10px 14px;border-radius:11px;font-size:12px;font-weight:750}
 #mainContent .push-footnote{display:block;margin-top:10px;color:#7b8997;font-size:10px;line-height:1.5}
 #mainContent .push-footnote.error{color:#a43c32}
+
+/* Padrão único: abas recolhidas até o usuário abrir */
+#mainContent .agenda-tabs,#mainContent .finance-tabs,#mainContent .cards-tabs,#mainContent .family-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0;padding:5px;border:1px solid #e2e9ef;border-radius:15px;background:#f5f8fb}
+#mainContent .agenda-tab,#mainContent .finance-tab,#mainContent .cards-tab,#mainContent .family-tab{flex:1 1 auto;min-width:110px;min-height:42px;padding:10px 13px;border:1px solid transparent;border-radius:11px;background:transparent;color:#526a7d;font:650 12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;cursor:pointer;transition:background .18s ease,color .18s ease,box-shadow .18s ease}
+#mainContent .agenda-tab.active,#mainContent .finance-tab.active,#mainContent .cards-tab.active,#mainContent .family-tab.active{background:#173d5b;color:#fff;box-shadow:0 3px 9px rgba(23,61,91,.14)}
+#mainContent .agenda-tab-panel[hidden],#mainContent .finance-tab-panel[hidden],#mainContent .cards-tab-panel[hidden],#mainContent .family-panel[hidden]{display:none!important}
+#mainContent .agenda-tab-panel,#mainContent .finance-tab-panel,#mainContent .cards-tab-panel,#mainContent .family-panel{animation:financePanelIn .18s ease-out}
+.account-disclosure{padding:0!important;overflow:hidden}
+.account-disclosure>summary{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:18px 20px;cursor:pointer;list-style:none}
+.account-disclosure>summary::-webkit-details-marker{display:none}
+.account-disclosure>summary>span:first-child{display:grid;gap:5px}
+.account-disclosure>summary strong{font-size:17px;color:#20384d}
+.account-disclosure>summary small{font-size:12px;color:#778797}
+.account-disclosure-chevron{font-size:21px;color:#2878b8;transition:transform .18s ease}
+.account-disclosure[open] .account-disclosure-chevron{transform:rotate(180deg)}
+.account-disclosure-content{padding:0 20px 20px}
+@media(max-width:520px){#mainContent .agenda-tabs,#mainContent .finance-tabs,#mainContent .cards-tabs,#mainContent .family-tabs{gap:5px;padding:4px}#mainContent .agenda-tab,#mainContent .finance-tab,#mainContent .cards-tab,#mainContent .family-tab{min-width:calc(50% - 5px);font-size:11px;padding:9px 7px}.account-disclosure>summary{padding:16px}.account-disclosure-content{padding:0 16px 16px}}

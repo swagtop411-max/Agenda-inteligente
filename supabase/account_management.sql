@@ -34,8 +34,12 @@ begin
   delete from public.incomes where user_id = v_uid;
   delete from public.budgets where user_id = v_uid;
   delete from public.debts where user_id = v_uid;
-  delete from public.sync_deletions where user_id = v_uid;
-  delete from public.push_subscriptions where user_id = v_uid;
+  if to_regclass('public.sync_deletions') is not null then
+    execute 'delete from public.sync_deletions where user_id = $1' using v_uid;
+  end if;
+  if to_regclass('public.push_subscriptions') is not null then
+    execute 'delete from public.push_subscriptions where user_id = $1' using v_uid;
+  end if;
 
   select jsonb_build_object(
     'events', (select count(*) from public.events where user_id = v_uid),

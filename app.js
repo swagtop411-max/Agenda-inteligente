@@ -481,7 +481,10 @@ document.addEventListener("change",e=>{
 });
 if(activeView==="family"){
  if(window.AgendaInteligenteFamily)window.AgendaInteligenteFamily.open();
- else render();
+ else{
+  document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("active",b.dataset.view==="family"));
+  window.addEventListener("agenda-family-ready",()=>window.AgendaInteligenteFamily?.open(),{once:true});
+ }
 }else render();
 window.addEventListener("hashchange",()=>{
  const hash=String(location.hash||"").replace(/^#(?:view=)?/,"").trim();

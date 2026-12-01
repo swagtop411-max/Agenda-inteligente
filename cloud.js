@@ -292,10 +292,11 @@ function queueSync(){
 const originalSave=save;
 save=function(){trackLocalChanges();originalSave();queueSync();};
 const originalSetView=setView;
-setView=function(v){if(v==="auth"){activeView="auth";renderAuth();return;}originalSetView(v);};
-document.querySelectorAll('[data-view="auth"]').forEach(b=>b.addEventListener("click",()=>{activeView="auth";renderAuth();}));
+setView=function(v){if(v==="auth"||v==="account"){activeView="auth";try{localStorage.setItem("agendaInteligente_activeView","auth");}catch{}if(location.hash!=="#view=auth")history.replaceState(null,"","#view=auth");renderAuth();return;}originalSetView(v);};
+document.querySelectorAll('[data-view="auth"]').forEach(b=>b.addEventListener("click",()=>{activeView="auth";try{localStorage.setItem("agendaInteligente_activeView","auth");}catch{}if(location.hash!=="#view=auth")history.replaceState(null,"","#view=auth");renderAuth();}));
 (async function init(){
  try{client=clientReady();const {data,error}=await client.auth.getSession();if(error)throw error;session=data.session;
+  if(activeView==="auth")renderAuth();
   client.auth.onAuthStateChange((event,newSession)=>{session=newSession;if(!newSession)stopRealtime();if(event==="PASSWORD_RECOVERY"){lastMessage="Digite e salve sua nova senha abaixo.";activeView="auth";renderAuth("newpassword");}else if(newSession&&event==="SIGNED_IN"){afterLogin();}});
   if(session){startRealtime();lastMessage="Conta conectada. Verificando dados na nuvem...";await syncNow(false);}
  }catch(err){console.warn("Supabase não inicializado:",err);}

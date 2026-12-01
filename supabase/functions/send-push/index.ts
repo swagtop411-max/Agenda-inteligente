@@ -92,21 +92,45 @@ Deno.serve(async (req) => {
 
     const userIds = [...new Set(subscriptions.map((item) => item.user_id))];
 
-    const [
-      { data: bills, error: billsError },
-      { data: events, error: eventsError },
-    ] = await Promise.all([
-      db.from("bills")
-        .select("id, user_id, title, date, amount, paid")
-        .in("user_id", userIds)
-        .eq("paid", false),
-      db.from("events")
-        .select("id, user_id, title, date, time")
-        .in("user_id", userIds),
-    ]);
+    // Include family-owned records when any subscribed device belongs to that family.
+    const { data: memberships, error: membershipsError } = await db
+      .from("family_members")
+      .select("user_id, family_id")
+      .in("user_id", userIds);
 
-    if (billsError) throw billsError;
-    if (eventsError) throw eventsError;
+    if (membershipsError) throw membershipsError;
+
+    const familyMembersById = new Map<string, string[]>();
+    for (const member of memberships ?? []) {
+      const list = familyMembersById.get(member.family_id) ?? [];
+      list.push(member.user_id);
+      familyMembersById.set(member.family_id, list);
+    }
+
+    const familyIds = [...familyMembersById.keys()];
+
+    const ownQueries = await Promise.all([
+      db.from("bills").select("id, user_id, family_id, title, date, amount, paid").in("user_id", userIds).eq("paid", false),
+      db.from("events").select("id, user_id, family_id, title, date, time").in("user_id", userIds),
+    ]);
+    if (ownQueries[0].error) throw ownQueries[0].error;
+    if (ownQueries[1].error) throw ownQueries[1].error;
+
+    let familyBills: typeof ownQueries[0]["data"] = [];
+    let familyEvents: typeof ownQueries[1]["data"] = [];
+    if (familyIds.length) {
+      const familyQueries = await Promise.all([
+        db.from("bills").select("id, user_id, family_id, title, date, amount, paid").in("family_id", familyIds).eq("paid", false),
+        db.from("events").select("id, user_id, family_id, title, date, time").in("family_id", familyIds),
+      ]);
+      if (familyQueries[0].error) throw familyQueries[0].error;
+      if (familyQueries[1].error) throw familyQueries[1].error;
+      familyBills = familyQueries[0].data ?? [];
+      familyEvents = familyQueries[1].data ?? [];
+    }
+
+    const bills = [...new Map([...(ownQueries[0].data ?? []), ...familyBills].map((row) => [row.id, row])).values()];
+    const events = [...new Map([...(ownQueries[1].data ?? []), ...familyEvents].map((row) => [row.id, row])).values()];
 
     type PushJob = {
       user_id: string;
@@ -125,21 +149,31 @@ Deno.serve(async (req) => {
         const label = delta === 0 ? "vence hoje" : `vence em ${delta} dia(s)`;
         const amount = Number(bill.amount || 0).toFixed(2).replace(".", ",");
 
-        jobs.push({
-          user_id: bill.user_id,
-          record_key: "bill:" + bill.id,
-          reminder_key: "bill:" + delta,
-          title: "Conta próxima do vencimento",
-          body: `${bill.title}: ${label} (${dateLabel(bill.date)}) — R$ ${amount}`,
-        });
+        const recipients = bill.family_id
+          ? (familyMembersById.get(bill.family_id) ?? [bill.user_id])
+          : [bill.user_id];
+        for (const recipientId of recipients) {
+          jobs.push({
+            user_id: recipientId,
+            record_key: "bill:" + bill.id,
+            reminder_key: "bill:" + delta,
+            title: "Conta próxima do vencimento",
+            body: `${bill.title}: ${label} (${dateLabel(bill.date)}) — R$ ${amount}`,
+          });
+        }
       } else if (delta < 0) {
-        jobs.push({
-          user_id: bill.user_id,
-          record_key: "bill:" + bill.id,
-          reminder_key: "overdue:" + today,
-          title: "Conta em atraso",
-          body: `${bill.title}: vencida em ${dateLabel(bill.date)}. Confira no Agenda Inteligente.`,
-        });
+        const recipients = bill.family_id
+          ? (familyMembersById.get(bill.family_id) ?? [bill.user_id])
+          : [bill.user_id];
+        for (const recipientId of recipients) {
+          jobs.push({
+            user_id: recipientId,
+            record_key: "bill:" + bill.id,
+            reminder_key: "overdue:" + today,
+            title: "Conta em atraso",
+            body: `${bill.title}: vencida em ${dateLabel(bill.date)}. Confira no Agenda Inteligente.`,
+          });
+        }
       }
     }
 
@@ -147,13 +181,18 @@ Deno.serve(async (req) => {
       const delta = daysBetween(event.date, today);
 
       if (delta === 1) {
-        jobs.push({
-          user_id: event.user_id,
-          record_key: "event:" + event.id,
-          reminder_key: "event:1day",
-          title: "Compromisso amanhã",
-          body: `${event.title} — ${dateLabel(event.date)}${event.time ? " às " + event.time : ""}`,
-        });
+        const recipients = event.family_id
+          ? (familyMembersById.get(event.family_id) ?? [event.user_id])
+          : [event.user_id];
+        for (const recipientId of recipients) {
+          jobs.push({
+            user_id: recipientId,
+            record_key: "event:" + event.id,
+            reminder_key: "event:1day",
+            title: "Compromisso amanhã",
+            body: `${event.title} — ${dateLabel(event.date)}${event.time ? " às " + event.time : ""}`,
+          });
+        }
       }
 
       if (delta === 0 && event.time) {
@@ -164,13 +203,18 @@ Deno.serve(async (req) => {
           const minutesUntil = eventMinutes - currentMinutes;
 
           if (minutesUntil >= 0 && minutesUntil <= 60) {
-            jobs.push({
-              user_id: event.user_id,
-              record_key: "event:" + event.id,
-              reminder_key: "event:1hour",
-              title: "Compromisso em breve",
-              body: `${event.title} começa às ${event.time}.`,
-            });
+            const recipients = event.family_id
+              ? (familyMembersById.get(event.family_id) ?? [event.user_id])
+              : [event.user_id];
+            for (const recipientId of recipients) {
+              jobs.push({
+                user_id: recipientId,
+                record_key: "event:" + event.id,
+                reminder_key: "event:1hour",
+                title: "Compromisso em breve",
+                body: `${event.title} começa às ${event.time}.`,
+              });
+            }
           }
         }
       }

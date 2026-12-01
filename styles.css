@@ -797,3 +797,11 @@
 .account-disclosure[open] .account-disclosure-chevron{transform:rotate(180deg)}
 .account-disclosure-content{padding:0 20px 20px}
 @media(max-width:520px){#mainContent .agenda-tabs,#mainContent .finance-tabs,#mainContent .cards-tabs,#mainContent .family-tabs{gap:5px;padding:4px}#mainContent .agenda-tab,#mainContent .finance-tab,#mainContent .cards-tab,#mainContent .family-tab{min-width:calc(50% - 5px);font-size:11px;padding:9px 7px}.account-disclosure>summary{padding:16px}.account-disclosure-content{padding:0 16px 16px}}
+
+/* Ajuste do cabeçalho recolhível em Conta */
+.account-disclosure>summary{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:18px!important}
+.account-disclosure>summary>span:first-child{display:flex!important;flex:1 1 auto!important;flex-direction:column!important;align-items:flex-start!important;gap:5px!important;min-width:0!important}
+.account-disclosure>summary>span:first-child>.eyebrow{display:block!important;margin:0 0 2px!important;line-height:1.4!important}
+.account-disclosure>summary>span:first-child>strong{display:block!important;margin:0!important;line-height:1.35!important}
+.account-disclosure>summary>span:first-child>small{display:block!important;margin:0!important;line-height:1.45!important;white-space:normal!important}
+.account-disclosure>summary>.account-disclosure-chevron{display:block!important;flex:0 0 24px!important;text-align:center!important}

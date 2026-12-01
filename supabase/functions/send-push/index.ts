@@ -113,12 +113,34 @@ Deno.serve(async (req) => {
       db.from("bills").select("id, user_id, family_id, title, date, amount, paid").in("user_id", userIds).eq("paid", false),
       db.from("events").select("id, user_id, family_id, title, date, time").in("user_id", userIds),
     ]);
-    if (ownQueries[0].error) throw ownQueries[0].error;
-    if (ownQueries[1].error) throw ownQueries[1].error;
 
-    let familyBills: typeof ownQueries[0]["data"] = [];
-    let familyEvents: typeof ownQueries[1]["data"] = [];
-    if (familyIds.length) {
+    let ownBills: Array<Record<string, any>> = [];
+    let ownEvents: Array<Record<string, any>> = [];
+    let familyColumnsAvailable = !ownQueries[0].error && !ownQueries[1].error;
+
+    if (familyColumnsAvailable) {
+      ownBills = ownQueries[0].data ?? [];
+      ownEvents = ownQueries[1].data ?? [];
+    } else if (
+      [ownQueries[0].error?.code, ownQueries[1].error?.code].some((code) => code === "42703")
+    ) {
+      // Backward-compatible while the family_sharing.sql migration is not yet applied.
+      const legacyQueries = await Promise.all([
+        db.from("bills").select("id, user_id, title, date, amount, paid").in("user_id", userIds).eq("paid", false),
+        db.from("events").select("id, user_id, title, date, time").in("user_id", userIds),
+      ]);
+      if (legacyQueries[0].error) throw legacyQueries[0].error;
+      if (legacyQueries[1].error) throw legacyQueries[1].error;
+      ownBills = legacyQueries[0].data ?? [];
+      ownEvents = legacyQueries[1].data ?? [];
+    } else {
+      if (ownQueries[0].error) throw ownQueries[0].error;
+      if (ownQueries[1].error) throw ownQueries[1].error;
+    }
+
+    let familyBills: Array<Record<string, any>> = [];
+    let familyEvents: Array<Record<string, any>> = [];
+    if (familyColumnsAvailable && familyIds.length) {
       const familyQueries = await Promise.all([
         db.from("bills").select("id, user_id, family_id, title, date, amount, paid").in("family_id", familyIds).eq("paid", false),
         db.from("events").select("id, user_id, family_id, title, date, time").in("family_id", familyIds),
@@ -129,9 +151,8 @@ Deno.serve(async (req) => {
       familyEvents = familyQueries[1].data ?? [];
     }
 
-    const bills = [...new Map([...(ownQueries[0].data ?? []), ...familyBills].map((row) => [row.id, row])).values()];
-    const events = [...new Map([...(ownQueries[1].data ?? []), ...familyEvents].map((row) => [row.id, row])).values()];
-
+    const bills = [...new Map([...ownBills, ...familyBills].map((row) => [row.id, row])).values()];
+    const events = [...new Map([...ownEvents, ...familyEvents].map((row) => [row.id, row])).values()];
     type PushJob = {
       user_id: string;
       record_key: string;

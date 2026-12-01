@@ -193,13 +193,13 @@ function remoteToLocal(rows){
 function localToRemote(remote={},familyId=null){
  const uid=session.user.id;
  const owner=(table,id)=>((remote[table]||[]).find(row=>String(row.id)===String(id))||{});
- const rowMeta=(table,id)=>{const old=owner(table,id);return {user_id:old.user_id||uid,family_id:old.family_id||familyId||null};};
+ const rowMeta=(table,id)=>{const old=owner(table,id),fid=old.family_id||familyId||null;return {user_id:old.user_id||uid,...(fid?{family_id:fid}:{})};};
  return {
  events:db.events.map(x=>({id:x.id,...rowMeta("events",x.id),title:x.title,date:x.date,time:x.time||null,updated_at:x.updatedAt||new Date().toISOString()})),
  cards:db.cards.map(x=>({id:x.id,...rowMeta("cards",x.id),title:x.title,limit:Number(x.limit)||0,closing:Number(x.closing)||1,due:Number(x.due)||1,updated_at:x.updatedAt||new Date().toISOString()})),
  bills:db.bills.map(x=>({id:x.id,...rowMeta("bills",x.id),group_id:x.groupId||x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,part:Number(x.part)||1,count:Number(x.count)||1,paid:!!x.paid,card_id:(db.cards.some(card=>card.id===x.cardId)?x.cardId:null),kind:x.kind||"bill",category:x.category||"Outros",updated_at:x.updatedAt||new Date().toISOString()})),
  incomes:db.incomes.map(x=>({id:x.id,...rowMeta("incomes",x.id),title:x.title,amount:Number(x.amount)||0,date:x.date,updated_at:x.updatedAt||new Date().toISOString()})),
- budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).map(([category,amount])=>{const candidates=(remote.budgets||[]).filter(r=>String(r.month).slice(0,7)===month&&r.category===category),old=candidates.find(r=>r.family_id)||candidates.find(r=>r.user_id===uid);return {user_id:old?.user_id||uid,family_id:old?.family_id||(old?null:familyId||null),month:month+"-01",category,amount:Number(amount)||0};})),
+ budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).map(([category,amount])=>{const candidates=(remote.budgets||[]).filter(r=>String(r.month).slice(0,7)===month&&r.category===category),old=candidates.find(r=>r.family_id)||candidates.find(r=>r.user_id===uid);const fid=old?.family_id||(!old?familyId:null);return {user_id:old?.user_id||uid,...(fid?{family_id:fid}:{}),month:month+"-01",category,amount:Number(amount)||0};})),
  debts:db.debts.map(x=>({id:x.id,...rowMeta("debts",x.id),title:x.title,type:x.type||"mandatory",balance:Number(x.balance)||0,initial_balance:Number(x.initialBalance??x.balance)||0,minimum:Number(x.minimum)||0,interest:Number(x.interest)||0,date:x.date||null,risk:x.risk||"medium",updated_at:x.updatedAt||new Date().toISOString()})),
  debt_payments:db.debts.flatMap(d=>(d.payments||[]).map(p=>({id:p.id,...rowMeta("debt_payments",p.id),debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()})))
  };

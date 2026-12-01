@@ -65,9 +65,11 @@ begin
   end if;
  end if;
 
- if tg_table_name='debt_payments' and new.family_id is not null
-    and not exists(select 1 from public.debts d where d.id=new.debt_id and d.family_id=new.family_id) then
-  raise exception 'O pagamento deve pertencer à mesma família da dívida.';
+ if tg_table_name='debt_payments' then
+  if new.family_id is not null
+     and not exists(select 1 from public.debts d where d.id=new.debt_id and d.family_id=new.family_id) then
+   raise exception 'O pagamento deve pertencer à mesma família da dívida.';
+  end if;
  end if;
  return new;
 end;

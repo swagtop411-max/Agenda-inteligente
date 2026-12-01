@@ -66,7 +66,7 @@ function renderAuth(mode="login"){
  setAuthNav();
  const signed=!!session;
  main.innerHTML='<div class="auth-wrap"><section class="auth-card"><p class="eyebrow">CONTA E SINCRONIZAÇÃO</p><h2>Agenda Inteligente na nuvem</h2><p class="muted">Entre com seu e-mail para proteger e sincronizar seus registros entre dispositivos.</p>'+
- (signed?'<div class="auth-message">Você está conectado como <strong>'+escapeHtml(session.user.email||"")+'</strong>.</div><div class="sync-status"><i class="sync-dot '+(lastMessage.includes("conclu")?"ok":"")+'"></i><span>'+escapeHtml(lastMessage||"Conta autenticada. Seus registros locais continuam preservados.")+'</span></div><div class="auth-actions"><button class="primary" id="cloudSyncNow">Sincronizar agora</button><button class="auth-secondary" id="cloudSignOut">Sair da conta</button></div>':
+ (signed?'<div class="auth-message">Você está conectado como <strong>'+escapeHtml(session.user.email||"")+'</strong>.</div><div class="sync-status"><i class="sync-dot '+(lastMessage.includes("conclu")?"ok":"")+'"></i><span>'+escapeHtml(lastMessage||"Conta autenticada. Seus registros locais continuam preservados.")+'</span></div><div class="auth-actions"><button class="primary" id="cloudSyncNow">Sincronizar agora</button><button class="auth-secondary" id="cloudSignOut">Sair da conta</button></div><section class="auth-card" style="margin-top:20px;border:1px solid #d7e0e8"><p class="eyebrow">GERENCIAMENTO AVANÇADO</p><h3>Gerenciar conta e dados</h3><p class="muted">Ações permanentes. Leia as condições antes de continuar.</p><div style="padding:14px;border:1px solid #e2e8f0;border-radius:12px;margin:12px 0"><strong>Redefinir aplicativo</strong><p class="muted">Apaga compromissos, receitas, despesas, cartões, orçamentos e dívidas desta conta na nuvem. Mantém seu login.</p><button class="auth-secondary" id="cloudResetData" type="button">Redefinir dados do aplicativo</button></div><div style="padding:14px;border:1px solid #f0caca;border-radius:12px;margin:12px 0"><strong>Excluir conta definitivamente</strong><p class="muted">Encerra sua conta de acesso e remove os dados vinculados a ela. Esta ação não pode ser desfeita.</p><button class="auth-secondary" id="cloudDeleteAccount" type="button" style="color:#a12626;border-color:#e7baba">Excluir minha conta</button></div><p class="muted" style="font-size:12px">Proteção familiar: enquanto houver outro integrante na família, a redefinição e a exclusão ficam bloqueadas para evitar perda de dados compartilhados.</p></section>':
  '<div class="auth-actions"><button class="'+(mode==="login"?"primary":"auth-secondary")+'" data-auth-mode="login">Entrar</button><button class="'+(mode==="signup"?"primary":"auth-secondary")+'" data-auth-mode="signup">Criar conta</button><button class="auth-secondary" data-auth-mode="reset">Recuperar senha</button></div><form class="auth-form" id="cloudAuthForm">'+
  (mode==="reset"||mode==="newpassword"?'': '<label for="cloudEmail">E-mail</label><input id="cloudEmail" name="email" type="email" autocomplete="email" required placeholder="seuemail@exemplo.com">')+
  (mode==="reset"?'<label for="cloudResetEmail">E-mail cadastrado</label><input id="cloudResetEmail" name="email" type="email" autocomplete="email" required placeholder="seuemail@exemplo.com">':'')+
@@ -95,6 +95,38 @@ function renderAuth(mode="login"){
  const googleBtn=document.querySelector("#cloudGoogle");if(googleBtn)googleBtn.onclick=async()=>{try{const {error}=await clientReady().auth.signInWithOAuth({provider:"google",options:{redirectTo:"https://swagtop411-max.github.io/Agenda-inteligente/"}});if(error)throw error;}catch(err){message("Login Google ainda precisa ser habilitado e configurado no painel Supabase: "+(err.message||""),true);}};
  const syncBtn=document.querySelector("#cloudSyncNow");if(syncBtn)syncBtn.onclick=()=>syncNow(true);
  const out=document.querySelector("#cloudSignOut");if(out)out.onclick=async()=>{stopRealtime();await clientReady().auth.signOut();session=null;lastMessage="Você saiu da conta. Os dados locais permanecem neste aparelho.";renderAuth();};
+ const resetBtn=document.querySelector("#cloudResetData");if(resetBtn)resetBtn.onclick=async()=>{
+  const first=window.confirm("Atenção: isso apagará os compromissos, receitas, despesas, cartões, orçamentos e dívidas desta conta na nuvem. Seu login será mantido. Deseja continuar?");
+  if(!first)return;
+  const typed=window.prompt('Para confirmar, digite REDEFINIR. Se houver outros integrantes na família, a operação será bloqueada.');
+  if(typed!=="REDEFINIR")return;
+  resetBtn.disabled=true;resetBtn.textContent="Verificando e redefinindo...";
+  try{
+   const {data,error}=await clientReady().rpc("reset_my_app_data");
+   if(error)throw error;
+   ["agendaInteligente_sync_baseline_"+session.user.id,"agendaInteligente_sync_tombstones_"+session.user.id,"agendaInteligente_lastCloudSync"].forEach(k=>localStorage.removeItem(k));
+   localStorage.setItem("agendaInteligente_v1",JSON.stringify({events:[],bills:[],cards:[],incomes:[],budgets:{},debts:[]}));
+   lastMessage="Dados do aplicativo redefinidos. Sua conta continua ativa.";
+   window.alert("Redefinição concluída. Seu login foi mantido.");
+   window.location.reload();
+  }catch(err){window.alert(err.message||"Não foi possível redefinir. Nenhum dado local foi apagado.");resetBtn.disabled=false;resetBtn.textContent="Redefinir dados do aplicativo";}
+ };
+ const deleteBtn=document.querySelector("#cloudDeleteAccount");if(deleteBtn)deleteBtn.onclick=async()=>{
+  if(!window.confirm("EXCLUIR DEFINITIVAMENTE sua conta? Esta ação é irreversível. Se você participa de uma família, a exclusão será bloqueada até a participação ser encerrada com segurança."))return;
+  const typed=window.prompt('Para confirmar a exclusão definitiva, digite EXCLUIR MINHA CONTA.');
+  if(typed!=="EXCLUIR MINHA CONTA")return;
+  deleteBtn.disabled=true;deleteBtn.textContent="Verificando e excluindo...";
+  try{
+   const {data,error}=await clientReady().functions.invoke("delete-account",{body:{confirm:true}});
+   if(error)throw error;
+   if(data?.error)throw new Error(data.error);
+   stopRealtime();session=null;
+   ["agendaInteligente_v1"].forEach(k=>localStorage.removeItem(k));
+   Object.keys(localStorage).filter(k=>k.startsWith("agendaInteligente_sync_")).forEach(k=>localStorage.removeItem(k));
+   window.alert("Conta excluída definitivamente.");
+   window.location.reload();
+  }catch(err){window.alert(err.message||"Não foi possível excluir a conta. Nenhum dado foi removido.");deleteBtn.disabled=false;deleteBtn.textContent="Excluir minha conta";}
+ };
 }
 function escapeHtml(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 async function getRows(table){const {data,error}=await client.from(table).select("*");if(error)throw error;return data||[];}

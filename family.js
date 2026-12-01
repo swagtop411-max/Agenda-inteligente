@@ -68,4 +68,5 @@ async function show(){
  }catch(x){document.querySelector("#familyContent").innerHTML='<p class="muted">A base de Família ainda precisa ser preparada no Supabase. Execute o arquivo <strong>supabase/family.sql</strong> no SQL Editor do projeto e depois atualize o aplicativo.</p>';note(x.message||"Não foi possível carregar as famílias.",true);}
 }
 window.AgendaInteligenteFamily={open:show};
+window.dispatchEvent(new Event("agenda-family-ready"));
 })();

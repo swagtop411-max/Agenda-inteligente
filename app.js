@@ -4,11 +4,11 @@ try { db=JSON.parse(localStorage.getItem(KEY)||'{"events":[],"bills":[],"cards":
 if(!db || typeof db!=="object") db={};
 db={events:Array.isArray(db.events)?db.events:[],bills:Array.isArray(db.bills)?db.bills:[],cards:Array.isArray(db.cards)?db.cards:[],incomes:Array.isArray(db.incomes)?db.incomes:[],budgets:db.budgets&&typeof db.budgets==="object"?db.budgets:{},debts:Array.isArray(db.debts)?db.debts:[]};
 db.bills.forEach(x=>{if(!x.category)x.category="Outros";});
-const VALID_VIEWS=["home","agenda","finance","cards","backup","account","family"];
+const VALID_VIEWS=["home","agenda","finance","cards","backup","auth","account","family"];
 function readSavedView(){
  const fromHash=String(location.hash||"").replace(/^#(?:view=)?/,"").trim();
- if(VALID_VIEWS.includes(fromHash))return fromHash;
- try{const saved=localStorage.getItem("agendaInteligente_activeView");if(VALID_VIEWS.includes(saved))return saved;}catch{}
+ if(VALID_VIEWS.includes(fromHash))return fromHash==="account"?"auth":fromHash;
+ try{const saved=localStorage.getItem("agendaInteligente_activeView");if(VALID_VIEWS.includes(saved))return saved==="account"?"auth":saved;}catch{}
  return "home";
 }
 let activeView=readSavedView();

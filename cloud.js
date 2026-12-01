@@ -4,7 +4,7 @@
 "use strict";
 const SUPABASE_URL="https://emzpmnnekznhoslfpuui.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY="sb_publishable_6l2-Nhtb3ZgU_RNDeCaEdA_vVLOok1h";
-let client=null,session=null,syncBusy=false,syncTimer=null,retryTimer=null,retryCount=0,lastMessage="",realtimeChannel=null,realtimeTimer=null,realtimeUid="";
+let client=null,session=null,syncBusy=false,syncTimer=null,retryTimer=null,retryCount=0,lastMessage="",realtimeChannel=null,realtimeTimer=null,realtimeUid="",activeFamilyId=null,familySharingAvailable=false;
 let syncState="checking",lastSyncAt=localStorage.getItem("agendaInteligente_lastCloudSync")||"";
 const tables=["events","cards","bills","incomes","budgets","debts","debt_payments"];
 function statusInfo(){
@@ -41,9 +41,9 @@ function startRealtime(){
  stopRealtime();
  let channel=client.channel("agenda-live-"+uid);
  for(const table of tables){
-  channel=channel.on("postgres_changes",{event:"*",schema:"public",table,filter:"user_id=eq."+uid},scheduleRealtimeSync);
+  channel=channel.on("postgres_changes",{event:"*",schema:"public",table},scheduleRealtimeSync);
  }
- channel=channel.on("postgres_changes",{event:"*",schema:"public",table:"sync_deletions",filter:"user_id=eq."+uid},scheduleRealtimeSync);
+ channel=channel.on("postgres_changes",{event:"*",schema:"public",table:"sync_deletions"},scheduleRealtimeSync);
  realtimeUid=uid;
  realtimeChannel=channel.subscribe(status=>{
   if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"){
@@ -190,16 +190,18 @@ function remoteToLocal(rows){
  const budgets={};by.budgets.forEach(b=>{const month=String(b.month).slice(0,7);(budgets[month]||(budgets[month]={}))[b.category]=Number(b.amount)||0;});
  return {events:by.events.map(x=>({id:x.id,title:x.title,date:x.date,time:x.time||"",updatedAt:x.updated_at||null})),cards:by.cards.map(x=>({id:x.id,title:x.title,limit:Number(x.limit)||0,closing:x.closing,due:x.due,updatedAt:x.updated_at||null})),bills:by.bills.map(x=>({id:x.id,groupId:x.group_id||x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,part:x.part,count:x.count,paid:!!x.paid,cardId:x.card_id||"",kind:x.kind||"bill",category:x.category||"Outros",updatedAt:x.updated_at||null})),incomes:by.incomes.map(x=>({id:x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,updatedAt:x.updated_at||null})),budgets,debts};
 }
-function localToRemote(){
+function localToRemote(remote={},familyId=null){
  const uid=session.user.id;
+ const owner=(table,id)=>((remote[table]||[]).find(row=>String(row.id)===String(id))||{});
+ const rowMeta=(table,id)=>{const old=owner(table,id);return {user_id:old.user_id||uid,family_id:old.family_id||familyId||null};};
  return {
- events:db.events.map(x=>({id:x.id,user_id:uid,title:x.title,date:x.date,time:x.time||null,updated_at:x.updatedAt||new Date().toISOString()})),
- cards:db.cards.map(x=>({id:x.id,user_id:uid,title:x.title,limit:Number(x.limit)||0,closing:Number(x.closing)||1,due:Number(x.due)||1,updated_at:x.updatedAt||new Date().toISOString()})),
- bills:db.bills.map(x=>({id:x.id,user_id:uid,group_id:x.groupId||x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,part:Number(x.part)||1,count:Number(x.count)||1,paid:!!x.paid,card_id:(db.cards.some(card=>card.id===x.cardId)?x.cardId:null),kind:x.kind||"bill",category:x.category||"Outros",updated_at:x.updatedAt||new Date().toISOString()})),
- incomes:db.incomes.map(x=>({id:x.id,user_id:uid,title:x.title,amount:Number(x.amount)||0,date:x.date,updated_at:x.updatedAt||new Date().toISOString()})),
- budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).map(([category,amount])=>({user_id:uid,month:month+"-01",category,amount:Number(amount)||0}))),
- debts:db.debts.map(x=>({id:x.id,user_id:uid,title:x.title,type:x.type||"mandatory",balance:Number(x.balance)||0,initial_balance:Number(x.initialBalance??x.balance)||0,minimum:Number(x.minimum)||0,interest:Number(x.interest)||0,date:x.date||null,risk:x.risk||"medium",updated_at:x.updatedAt||new Date().toISOString()})),
- debt_payments:db.debts.flatMap(d=>(d.payments||[]).map(p=>({id:p.id,user_id:uid,debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()})))
+ events:db.events.map(x=>({id:x.id,...rowMeta("events",x.id),title:x.title,date:x.date,time:x.time||null,updated_at:x.updatedAt||new Date().toISOString()})),
+ cards:db.cards.map(x=>({id:x.id,...rowMeta("cards",x.id),title:x.title,limit:Number(x.limit)||0,closing:Number(x.closing)||1,due:Number(x.due)||1,updated_at:x.updatedAt||new Date().toISOString()})),
+ bills:db.bills.map(x=>({id:x.id,...rowMeta("bills",x.id),group_id:x.groupId||x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,part:Number(x.part)||1,count:Number(x.count)||1,paid:!!x.paid,card_id:(db.cards.some(card=>card.id===x.cardId)?x.cardId:null),kind:x.kind||"bill",category:x.category||"Outros",updated_at:x.updatedAt||new Date().toISOString()})),
+ incomes:db.incomes.map(x=>({id:x.id,...rowMeta("incomes",x.id),title:x.title,amount:Number(x.amount)||0,date:x.date,updated_at:x.updatedAt||new Date().toISOString()})),
+ budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).map(([category,amount])=>{const old=(remote.budgets||[]).find(r=>String(r.month).slice(0,7)===month&&r.category===category&&r.user_id===uid);return {user_id:uid,family_id:old?.family_id||familyId||null,month:month+"-01",category,amount:Number(amount)||0};})),
+ debts:db.debts.map(x=>({id:x.id,...rowMeta("debts",x.id),title:x.title,type:x.type||"mandatory",balance:Number(x.balance)||0,initial_balance:Number(x.initialBalance??x.balance)||0,minimum:Number(x.minimum)||0,interest:Number(x.interest)||0,date:x.date||null,risk:x.risk||"medium",updated_at:x.updatedAt||new Date().toISOString()})),
+ debt_payments:db.debts.flatMap(d=>(d.payments||[]).map(p=>({id:p.id,...rowMeta("debt_payments",p.id),debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()})))
  };
 }
 async function pushLocal(rows,remote,tombstones){
@@ -222,8 +224,8 @@ async function pushLocal(rows,remote,tombstones){
  });
  if(pendingBudgets.length){const {error}=await client.from("budgets").upsert(pendingBudgets,{onConflict:"user_id,month,category"});if(error)throw error;}
 }
-async function syncTombstones(localRows){
- if(localRows.length){const payload=localRows.map(x=>({user_id:session.user.id,table_name:x.table_name,record_id:x.record_id,deleted_at:x.deleted_at}));const {error}=await client.from("sync_deletions").upsert(payload,{onConflict:"user_id,table_name,record_id"});if(error)throw error;}
+async function syncTombstones(localRows,familyId=null){
+ if(localRows.length){const payload=localRows.map(x=>({user_id:session.user.id,family_id:familyId||null,table_name:x.table_name,record_id:x.record_id,deleted_at:x.deleted_at}));const {error}=await client.from("sync_deletions").upsert(payload,{onConflict:"user_id,table_name,record_id"});if(error)throw error;}
  const {data,error}=await client.from("sync_deletions").select("table_name,record_id,deleted_at");
  if(error)throw error;
  const merged=new Map();
@@ -243,7 +245,16 @@ async function syncNow(showUI){
  try{
   client=clientReady();
   trackLocalChanges();
-  let tombstones=await syncTombstones(readTombstones());
+  activeFamilyId=null;familySharingAvailable=false;
+  const familyContext=await client.rpc("get_my_family_sharing_context");
+  if(!familyContext.error){
+   const contexts=familyContext.data||[];
+   if(contexts.length>1)throw new Error("Sua conta participa de mais de uma família. É necessário selecionar a família ativa antes de sincronizar.");
+   if(contexts[0]?.sharing_enabled){activeFamilyId=contexts[0].family_id;familySharingAvailable=true;}
+  }else if(familyContext.error.code!=="42883"){
+   throw familyContext.error;
+  }
+  let tombstones=await syncTombstones(readTombstones(),activeFamilyId);
   applyTombstones(tombstones);
   let remote={};for(const t of tables)remote[t]=await getRows(t);
   const cloudDb=remoteToLocal(remote);
@@ -257,7 +268,7 @@ async function syncNow(showUI){
   Object.entries(cloudDb.budgets).forEach(([m,c])=>{db.budgets[m]||(db.budgets[m]={});Object.entries(c).forEach(([k,v])=>{if(db.budgets[m][k]===undefined)db.budgets[m][k]=v;});});
   applyTombstones(tombstones);
   localStorage.setItem(KEY,JSON.stringify(db));
-  const rows=localToRemote();
+  const rows=localToRemote(remote,activeFamilyId);
   await pushLocal(rows,remote,tombstones);
   remote={};for(const t of tables)remote[t]=await getRows(t);
   const confirmed=remoteToLocal(remote);

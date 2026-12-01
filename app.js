@@ -28,9 +28,14 @@ function setView(v){
  const targetHash="#view="+v;
  if(location.hash!==targetHash)history.replaceState(null,"",targetHash);
  if(v==="family"){
-  if(window.AgendaInteligenteFamily)window.AgendaInteligenteFamily.open();
-  else{$("#mainContent").innerHTML='<section class="panel"><h2>Família</h2><p class="muted">O módulo Família não carregou. Atualize a página e tente novamente.</p></section>';}
   document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("active",b.dataset.view==="family"));
+  const openFamily=()=>{if(window.AgendaInteligenteFamily){window.AgendaInteligenteFamily.open();return true;}return false;};
+  if(!openFamily()){
+   $("#mainContent").innerHTML='<section class="panel"><h2>Família</h2><p class="muted">Carregando o módulo Família...</p></section>';
+   const onReady=()=>{window.removeEventListener("agenda-family-ready",onReady);openFamily();};
+   window.addEventListener("agenda-family-ready",onReady);
+   setTimeout(()=>{if(!openFamily())$("#mainContent").innerHTML='<section class="panel"><h2>Família</h2><p class="muted">Não foi possível carregar o módulo. Verifique sua conexão e tente novamente.</p><button class="secondary-button" type="button" onclick="location.reload()">Tentar novamente</button></section>';window.removeEventListener("agenda-family-ready",onReady);},10000);
+  }
   return;
  }
  render();

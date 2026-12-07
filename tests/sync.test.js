@@ -264,14 +264,15 @@ test("localToRemote preserva dono e privacidade e herda família nos pagamentos"
     debts: [{id: "d1", title: "Dívida", type: "negotiable", balance: 800, initialBalance: 1000, minimum: 100, interest: 0, date: "2026-12-20", risk: "medium", updatedAt: "2026-12-07T10:00:00.000Z", familyId: "fam1", ownerId: "u1", isPrivate: false, payments: [{id: "p1", amount: 200, date: "2026-12-05", note: "", includeInFinance: true, updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}]}],
   };
   const out = localToRemote(db, {}, "fam1", "u1", "member");
-  assert.equal(out.events[0].family_id, undefined);
+  // S-C1: os campos vão sempre explícitos — nunca omitidos.
+  assert.equal(out.events[0].family_id, null);
   assert.equal(out.events[0].is_private, true);
   assert.equal(out.events[0].user_id, "u1");
   assert.equal(out.events[1].family_id, "fam1");
-  assert.equal(out.events[1].is_private, undefined);
+  assert.equal(out.events[1].is_private, false);
   // O pagamento herda família e privacidade da dívida, mas o dono é de quem pagou.
   assert.equal(out.debt_payments[0].family_id, "fam1");
-  assert.equal(out.debt_payments[0].is_private, undefined);
+  assert.equal(out.debt_payments[0].is_private, false);
   assert.equal(out.debt_payments[0].user_id, "u1");
   assert.equal(out.debt_payments[0].debt_id, "d1");
 });
@@ -282,10 +283,45 @@ test("localToRemote: registro privado da dívida não leva family_id no pagament
     debts: [{id: "d1", title: "Dívida", type: "negotiable", balance: 800, initialBalance: 800, minimum: 100, interest: 0, date: "2026-12-20", risk: "medium", updatedAt: "2026-12-07T10:00:00.000Z", isPrivate: true, ownerId: "u1", payments: [{id: "p1", amount: 100, date: "2026-12-05", note: "", includeInFinance: true, updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}]}],
   };
   const out = localToRemote(db, {}, "fam1", "u1", "member");
-  assert.equal(out.debts[0].family_id, undefined);
+  // S-C1: os campos vão sempre explícitos — nunca omitidos.
+  assert.equal(out.debts[0].family_id, null);
   assert.equal(out.debts[0].is_private, true);
-  assert.equal(out.debt_payments[0].family_id, undefined);
+  assert.equal(out.debt_payments[0].family_id, null);
   assert.equal(out.debt_payments[0].is_private, true);
+});
+
+// S-C1: trocar "Somente eu" num registro existente tem que limpar a família
+// no banco: family_id null + is_private true explícitos, senão o valor antigo
+// ficava no banco, o check de privacidade falhava e o push abortava o sync.
+test("localToRemote S-C1: tornar privado um registro compartilhado limpa family_id explicitamente", () => {
+  const db = {
+    events: [
+      {id: "e1", title: "Era da família", date: "2026-12-10", time: "", updatedAt: "2026-12-07T10:00:00.000Z", familyId: "fam1", isPrivate: true, ownerId: "u1"},
+      {id: "e2", title: "Compartilhado", date: "2026-12-11", time: "", updatedAt: "2026-12-07T10:00:00.000Z", familyId: "fam1", isPrivate: false, ownerId: "u1"},
+      {id: "e3", title: "Só meu", date: "2026-12-12", time: "", updatedAt: "2026-12-07T10:00:00.000Z", isPrivate: false, ownerId: "u1"},
+    ],
+    cards: [], bills: [], incomes: [], budgets: {},
+    debts: [{id: "d1", title: "Dívida da família", type: "negotiable", balance: 500, initialBalance: 500, minimum: 50, interest: 0, date: "2026-12-20", risk: "medium", updatedAt: "2026-12-07T10:00:00.000Z", familyId: "fam1", isPrivate: false, ownerId: "u1", payments: [{id: "p1", amount: 50, date: "2026-12-05", note: "", includeInFinance: true, updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}]}],
+  };
+  const out = localToRemote(db, {}, "fam1", "u1", "member");
+  assert.equal(out.events[0].family_id, null);
+  assert.equal(out.events[0].is_private, true);
+  assert.equal(out.events[1].family_id, "fam1");
+  assert.equal(out.events[1].is_private, false);
+  // Sem família local e sem privacidade: herda a família ativa, is_private false.
+  assert.equal(out.events[2].family_id, "fam1");
+  assert.equal(out.events[2].is_private, false);
+  assert.equal(out.debt_payments[0].family_id, "fam1");
+  assert.equal(out.debt_payments[0].is_private, false);
+  // Nenhum campo pode sair omitido (undefined) — o upsert precisa ver o valor.
+  for (const row of out.events) {
+    assert.ok("family_id" in row, "family_id explícito em " + row.id);
+    assert.ok("is_private" in row, "is_private explícito em " + row.id);
+  }
+  for (const row of out.debt_payments) {
+    assert.ok("family_id" in row, "family_id explícito no pagamento");
+    assert.ok("is_private" in row, "is_private explícito no pagamento");
+  }
 });
 
 test("mergeBudgets H1: chave com lápide e sem valor remoto some do aparelho", () => {
@@ -329,7 +365,9 @@ test("localToRemote H4: registro existente sem família não ganha a família at
   };
   const remote = {events: [{id: "e1", user_id: "u1", family_id: null}]};
   const out = localToRemote(db, remote, "fam-ativa", "u1", "member");
-  assert.equal(out.events[0].family_id, undefined);
+  // Resolução do merge S-C1+H4: family_id vai sempre explícito — null, não
+  // omitido — quando o registro não ganha família.
+  assert.equal(out.events[0].family_id, null);
   // Registro novo (sem linha remota) recebe a família ativa.
   const db2 = {
     events: [{id: "e2", title: "Novo", date: "2026-12-10", time: "", updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}],
@@ -350,8 +388,8 @@ test("localToRemote H4: pagamento herda a família calculada da dívida, não a 
   // Dívida existente sem família: nem ela nem o pagamento ganham a família ativa.
   const remote = {debts: [{id: "d1", user_id: "u1", family_id: null}]};
   const out = localToRemote(db, remote, "fam-ativa", "u1", "member");
-  assert.equal(out.debts[0].family_id, undefined);
-  assert.equal(out.debt_payments[0].family_id, undefined);
+  assert.equal(out.debts[0].family_id, null);
+  assert.equal(out.debt_payments[0].family_id, null);
   // Dívida nova: ela e o pagamento recebem a família ativa juntos.
   const out2 = localToRemote(db, {}, "fam-ativa", "u1", "member");
   assert.equal(out2.debts[0].family_id, "fam-ativa");
@@ -404,6 +442,7 @@ test("purgeOrphanFamilyRows H25: descarta orçamento de família que saiu, pelo 
   const db2 = {events: [], cards: [], bills: [], incomes: [], debts: [], budgets: {"2026-12": {Alimentação: 500}}, budgetUpdatedAt: {}};
   assert.equal(purgeOrphanFamilyRows(["fam-atual"], db2, null, "u1"), false);
   assert.equal(db2.budgets["2026-12"].Alimentação, 500);
+
 });
 
 test("purgeOrphanFamilyRows remove só o compartilhado de famílias que saíram", () => {

@@ -20,14 +20,30 @@ async function getContext(){
  return {session,client};
 }
 function setMessage(text,error){const el=document.getElementById("pushMessage");if(el){el.textContent=text;el.classList.toggle("error",!!error);}}
+// SHA-256 hex da chave pública VAPID, para comparar com a do servidor.
+// null quando não dá para calcular (ex.: contexto não seguro).
+async function vapidFingerprint(){
+ try{
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(VAPID_PUBLIC_KEY));
+  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,"0")).join("");
+ }catch(_){return null;}
+}
 // Consulta o status da função send-push (GET público, sem segredos):
-// true = serviço de envio configurado; false = ainda falta configurar no painel;
-// null = não foi possível verificar (ex.: sem internet ou função ainda não publicada).
+// configured = serviço de envio configurado; vapidMatch = a chave pública
+// VAPID deste aparelho é a mesma configurada no servidor (true/false), ou
+// null quando o servidor ainda não informa a impressão digital (função
+// antiga, sem redeploy) ou não foi possível verificar.
 async function checkBackend(client){
  try{
   const {data,error}=await client.functions.invoke("send-push",{method:"GET"});
   if(error||!data||typeof data.configured!=="boolean")return null;
-  return data.configured;
+  const serverFingerprint=typeof data.vapid_public_key_fingerprint==="string"?data.vapid_public_key_fingerprint:null;
+  let vapidMatch=null;
+  if(serverFingerprint){
+   const localFingerprint=await vapidFingerprint();
+   if(localFingerprint)vapidMatch=localFingerprint===serverFingerprint;
+  }
+  return {configured:data.configured,vapidMatch};
  }catch(_){return null;}
 }
 async function refresh(){
@@ -57,9 +73,12 @@ async function enable(){
   if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:toBytes(VAPID_PUBLIC_KEY)});
   const {error}=await client.from("push_subscriptions").upsert({user_id:session.user.id,endpoint:sub.endpoint,subscription:sub.toJSON(),updated_at:new Date().toISOString()},{onConflict:"user_id,endpoint"});
   if(error)throw error;
-  const backendReady=await checkBackend(client);
-  if(backendReady===true)setMessage("Notificações ativadas neste aparelho. Você receberá os avisos de contas e compromissos.");
-  else if(backendReady===false)setMessage("Notificações autorizadas neste aparelho. Falta concluir a ativação do serviço de envio no Supabase — configure a função send-push no painel.");
+  const backend=await checkBackend(client);
+  if(backend&&backend.configured===true){
+   if(backend.vapidMatch===false)setMessage("Notificações ativadas neste aparelho, mas a chave pública VAPID não corresponde à configurada no servidor — os avisos podem não chegar. Confira a chave VAPID_PUBLIC_KEY da função send-push.",true);
+   else setMessage("Notificações ativadas neste aparelho. Você receberá os avisos de contas e compromissos.");
+  }
+  else if(backend&&backend.configured===false)setMessage("Notificações autorizadas neste aparelho. Falta concluir a ativação do serviço de envio no Supabase — configure a função send-push no painel.");
   else setMessage("Notificações autorizadas neste aparelho. Não foi possível verificar o serviço de envio agora.");
   await refresh();
  }catch(e){setMessage(e.message||"Não foi possível ativar as notificações.",true);}

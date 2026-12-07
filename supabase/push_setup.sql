@@ -73,7 +73,10 @@ select cron.schedule(
       )
     ),
     body := '{}'::jsonb,
-    timeout_milliseconds := 10000
+    -- 60 s: o envio agora pagina as leituras e envia em lotes paralelos,
+    -- mas com muitos destinatários 10 s não bastavam e o cron abortava
+    -- no meio do trabalho. O job roda a cada 15 min, então 60 s é seguro.
+    timeout_milliseconds := 60000
   );
   $$
 );

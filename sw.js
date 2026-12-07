@@ -9,7 +9,9 @@ self.addEventListener("push",event=>{
 });
 self.addEventListener("notificationclick",event=>{
   event.notification.close();
-  const target=new URL(event.notification.data?.url||"./",self.location.origin).href;
+  /* Base no escopo do service worker (…/Agenda-inteligente/), não na origem:
+     "./" resolvido contra a origem cairia na raiz do GitHub Pages. */
+  const target=new URL(event.notification.data?.url||"./",self.registration.scope).href;
   event.waitUntil(clients.matchAll({type:"window",includeUncontrolled:true}).then(list=>{
     for(const client of list){if(new URL(client.url).origin===self.location.origin){client.focus();return client.navigate(target);}}
     return clients.openWindow(target);
@@ -20,7 +22,9 @@ self.addEventListener("fetch",event=>{
   const freshFirst=event.request.mode==="navigate"||["script","style"].includes(event.request.destination);
   if(freshFirst){
     event.respondWith(fetch(event.request).then(response=>{
-      if(response&&response.ok){const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(event.request,copy));}
+      /* Nunca persista resposta de outra origem no cache (ex.: o script do
+         Supabase via CDN): uma resposta envenenada ficaria gravada. */
+      if(response&&response.ok&&new URL(event.request.url).origin===self.location.origin){const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(event.request,copy));}
       return response;
     }).catch(()=>caches.match(event.request,{ignoreSearch:true}).then(cached=>cached||Response.error())));
   } else {

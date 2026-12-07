@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0a0a0c">
+  <!-- CSP: só o próprio app e o Supabase. Scripts inline do app precisam de
+       'unsafe-inline'; nenhum outro host de script é permitido. A lib do
+       Supabase é carregada com SRI da versão exata (ver tag script abaixo). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://emzpmnnekznhoslfpuui.supabase.co wss://emzpmnnekznhoslfpuui.supabase.co; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; worker-src 'self'; manifest-src 'self'">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -20,7 +24,7 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark">AI</span><div><strong>Agenda Inteligente</strong><small>Organização simples, vida mais leve</small></div></div>
-    <div class="topbar-actions"><span class="today-label" id="todayLabel"></span><button class="menu-toggle" id="themeToggle" type="button" aria-label="Trocar tema">◐ Escuro</button><button class="menu-toggle install-app-button" id="installAppButton" type="button" aria-label="Instalar Agenda Inteligente">＋ Instalar</button><button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="mainNavigation"><span class="menu-toggle-icon">☰</span><span>Menu</span></button></div>
+    <div class="topbar-actions"><span class="today-label" id="todayLabel"></span><button class="topbar-button" id="themeToggle" type="button" aria-label="Trocar tema">◐ Escuro</button><button class="menu-toggle install-app-button" id="installAppButton" type="button" aria-label="Instalar Agenda Inteligente">＋ Instalar</button><button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="mainNavigation"><span class="menu-toggle-icon">☰</span><span>Menu</span></button></div>
   </header>
   <div class="app-shell">
     <aside class="sidebar">
@@ -49,10 +53,15 @@
   <script src="finance-core.js?v=20261207-1"></script>
   <script src="sync-core.js?v=20261207-1"></script>
   <script src="app.js?v=20261207-5"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Supabase JS fixado na versão exata com SRI. O arquivo servido pelo
+       unpkg é o byte a byte do pacote npm (dist/umd/supabase.js); o hash
+       sha384 abaixo foi verificado em 2026-12-07. Não use a URL genérica
+       @2 do jsdelivr com SRI: ela devolve o arquivo com um cabeçalho
+       gerado dinamicamente e o próprio jsdelivr desaconselha SRI nela. -->
+  <script src="https://unpkg.com/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
   <script src="cloud.js?v=20261207-3"></script>
 <script src="family.js?v=20261207-2"></script>
-<script src="push.js?v=20261207-2"></script>
+<script src="push.js?v=20261207-3"></script>
 <script>
 (function(){
   "use strict";

@@ -4,7 +4,7 @@
 "use strict";
 const SUPABASE_URL="https://emzpmnnekznhoslfpuui.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY="sb_publishable_6l2-Nhtb3ZgU_RNDeCaEdA_vVLOok1h";
-let client=null,session=null,syncBusy=false,syncTimer=null,retryTimer=null,retryCount=0,lastMessage="",realtimeChannel=null,realtimeTimer=null,realtimeUid="",activeFamilyId=null,familySharingAvailable=false,familyRole="",familyAccessCache=null;
+let client=null,session=null,syncBusy=false,syncTimer=null,retryTimer=null,retryCount=0,lastMessage="",realtimeChannel=null,realtimeTimer=null,realtimeUid="",activeFamilyId=null,familySharingAvailable=false,familyRole="",familyAccessCache=null,pendingSync=false,lastPushAt=0;
 let syncState="checking",lastSyncAt=localStorage.getItem("agendaInteligente_lastCloudSync")||"";
 const tables=["events","cards","bills","incomes","budgets","debts","debt_payments"];
 function statusInfo(){
@@ -31,8 +31,14 @@ function stopRealtime(){
  realtimeChannel=null;realtimeUid="";
 }
 function scheduleRealtimeSync(){
+ /* Eco das nossas próprias gravações: a sincronização que acabou de enviar
+    já releu a nuvem, então um evento realtime logo depois dela é quase
+    sempre o nosso próprio eco — ignorá-lo evita uma sincronização dobrada.
+    Uma alteração remota real nessa janela de 1,5 s é apenas adiada: o
+    próximo evento realtime (ou a próxima sincronização) a recolhe. */
+ if(Date.now()-lastPushAt<1500)return;
  clearTimeout(realtimeTimer);
- realtimeTimer=setTimeout(()=>{realtimeTimer=null;if(session&&navigator.onLine&&!syncBusy)syncNow(false);},700);
+ realtimeTimer=setTimeout(()=>{realtimeTimer=null;if(!session||!navigator.onLine)return;if(syncBusy){pendingSync=true;return;}syncNow(false);},700);
 }
 function startRealtime(){
  if(!session||!client||!navigator.onLine)return;
@@ -47,7 +53,9 @@ function startRealtime(){
  realtimeUid=uid;
  realtimeChannel=channel.subscribe(status=>{
   if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"){
-   console.warn("Agenda Inteligente realtime:",status);
+   console.warn("Agenda Inteligente realtime:",status,"— tentando reconectar em 5 s");
+   stopRealtime();
+   setTimeout(()=>{if(session&&navigator.onLine)startRealtime();},5000);
   }
  });
 }
@@ -351,6 +359,7 @@ async function syncNow(showUI){
   localStorage.setItem(baselineKey(),JSON.stringify(db));
   lastSyncAt=new Date().toISOString();localStorage.setItem("agendaInteligente_lastCloudSync",lastSyncAt);
   retryCount=0;clearTimeout(retryTimer);syncState="synced";
+  lastPushAt=Date.now();
   lastMessage="Sincronização segura concluída. "+db.events.length+" compromisso(s), "+db.bills.length+" parcela(s), "+db.cards.length+" cartão(ões), "+db.incomes.length+" receita(s) e "+db.debts.length+" dívida(s) disponíveis.";
   if(conflictsAdded)lastMessage+=" "+conflictsAdded+" conflito(s) de sincronização registrado(s) — veja em Backup e segurança.";
   if(longOffline)lastMessage+=" Este aparelho ficou mais de 90 dias sem sincronizar: confira se nenhum registro excluído reapareceu.";
@@ -360,7 +369,7 @@ async function syncNow(showUI){
   const msg=String(err.message||"");
   lastMessage=(/sync_deletions|updated_at|column .* does not exist|relation .* does not exist/i.test(msg)?"Proteção de sincronização pendente. Confira se supabase/sync_safety.sql e supabase/sync_conflict_fix.sql foram executados no Supabase. Seus dados locais foram preservados. ":"Falha na sincronização: ")+(msg||"verifique conexão, login e permissões.");
   console.error("Agenda Inteligente sync:",err);scheduleRetry();return false;
- }finally{syncBusy=false;if(activeView==="backup"||(showUI&&activeView==="auth"))refreshVisibleStatus();}
+ }finally{syncBusy=false;if(pendingSync){pendingSync=false;if(session&&navigator.onLine)setTimeout(()=>syncNow(false),0);}if(activeView==="backup"||(showUI&&activeView==="auth"))refreshVisibleStatus();}
 }
 async function afterLogin(){if(activeView==="auth")renderAuth();startRealtime();await syncNow(true);}
 function queueSync(){

@@ -5,9 +5,10 @@
    localStorage, document ou window. */
 function parseMoney(value){let raw=String(value??"").trim().replace(/R\$/gi,"").replace(/\s/g,"");if(!raw)return 0;const comma=raw.lastIndexOf(","),dot=raw.lastIndexOf(".");if(comma>=0){raw=raw.replace(/\./g,"").replace(",",".");}else if(dot>=0){const decimals=raw.length-dot-1;if(decimals===1||decimals===2)raw=raw.slice(0,dot).replace(/\./g,"")+"."+raw.slice(dot+1);else raw=raw.replace(/\./g,"");}const number=Number(raw);return Number.isFinite(number)?Math.round(number*100)/100:0;}
 function formatMoneyInput(value,complete=false){let raw=String(value??"").replace(/[^0-9,]/g,"");const hasComma=raw.includes(",");const parts=raw.split(",");let integer=(parts[0]||"").replace(/\D/g,"").replace(/^0+(?=\d)/,"");integer=integer.replace(/\B(?=(\d{3})+(?!\d))/g,".");let decimals=(parts[1]||"").replace(/\D/g,"").slice(0,2);if(complete&&!hasComma)decimals="00";if(complete&&hasComma)decimals=decimals.padEnd(2,"0");return integer+(hasComma||complete?","+decimals:"");}
-function addMonths(s,n){let d=new Date(s+"T12:00:00"),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d.toISOString().slice(0,10);}
+function addMonths(s,n){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s||"")))return s;let d=new Date(s+"T12:00:00");if(isNaN(d.getTime()))return s;const day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d.toISOString().slice(0,10);}
 function addDays(dateString,days){
- const d=new Date(dateString+"T12:00:00");d.setDate(d.getDate()+days);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(String(dateString||"")))return "";
+ const d=new Date(dateString+"T12:00:00");if(isNaN(d.getTime()))return "";d.setDate(d.getDate()+days);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 }
 // Faturas do cartão: cada parcela pertence à fatura cujo vencimento cai no mesmo mês
 // da data de vencimento da parcela. O fechamento é o dia "closing" do cartão e o
@@ -52,7 +53,9 @@ function pickCurrentInvoice(invoices,today){
  return invoices.find(inv=>inv.due>=today||inv.pendingTotal>0)||invoices[invoices.length-1];
 }
 /* Receitas guardam o tipo no próprio título ("Salário · dia 05 · detalhe").
-   Na edição, o tipo e a identificação são recuperados do título. */
+   Na edição, o tipo e a identificação são recuperados do título. Títulos
+   antigos sem prefixo conhecido ficam com o tipo "legacy" e voltam
+   exatamente como estavam — sem ganhar o prefixo "Outros recebimentos". */
 function parseIncomeTitle(title){
  const t=String(title||"");
  const prefixes={salary_05:"Salário · dia 05",salary_20:"Salário · dia 20",other:"Outros recebimentos"};
@@ -61,12 +64,13 @@ function parseIncomeTitle(title){
   if(t===prefix)return {kind,detail:""};
   if(t.startsWith(prefix+" · "))return {kind,detail:t.slice(prefix.length+3)};
  }
- return {kind:"other",detail:t};
+ return {kind:"legacy",detail:t};
 }
 function incomeTitle(kind,detail){
+ const d=String(detail||"").trim();
+ if(kind==="legacy")return d;
  const labels={salary_05:"Salário · dia 05",salary_20:"Salário · dia 20",other:"Outros recebimentos"};
  const prefix=labels[kind]||"Outros recebimentos";
- const d=String(detail||"").trim();
  return d?prefix+" · "+d:prefix;
 }
 /* Valores iniciais do formulário de edição, por tipo. */
@@ -89,14 +93,18 @@ function splitInstallments(totalCents,count){
  const base=Math.floor(totalCents/count),remainder=totalCents-base*count;
  return Array.from({length:count},(_,i)=>base+(i<remainder?1:0));
 }
-/* Edição de parcela: altera o valor, a categoria e a data da parcela escolhida
-   ou dela e das próximas, mantendo o intervalo mensal. Altera os itens do
-   grupo no lugar e devolve os itens alterados. */
-function applyInstallmentEdit(group,current,scope,amount,date,category){
- const targets=scope==="future"?group.filter(x=>x.part>=current.part):[current];
+/* Edição de parcela: altera o valor, a categoria, a data e o cartão da
+   parcela escolhida ou dela e das próximas, mantendo o intervalo mensal.
+   cardId é opcional: quando informado (inclusive "" para desvincular), é
+   aplicado às parcelas alteradas. Altera os itens do grupo no lugar e
+   devolve os itens alterados. */
+function applyInstallmentEdit(group,current,scope,amount,date,category,cardId){
+ const currentPart=Number(current.part)||1;
+ const targets=scope==="future"?group.filter(x=>(Number(x.part)||1)>=currentPart):[current];
  targets.forEach(item=>{
   item.amount=amount;item.category=category||"Outros";
-  const offset=(Number(item.part)||1)-(Number(current.part)||1);
+  if(cardId!==undefined)item.cardId=cardId;
+  const offset=(Number(item.part)||1)-currentPart;
   item.date=scope==="future"?addMonths(date,offset):date;
  });
  return targets;

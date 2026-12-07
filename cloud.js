@@ -4,7 +4,7 @@
 "use strict";
 const SUPABASE_URL="https://emzpmnnekznhoslfpuui.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY="sb_publishable_6l2-Nhtb3ZgU_RNDeCaEdA_vVLOok1h";
-let client=null,session=null,syncBusy=false,syncTimer=null,retryTimer=null,retryCount=0,lastMessage="",realtimeChannel=null,realtimeTimer=null,realtimeUid="",activeFamilyId=null,familySharingAvailable=false,familyRole="",familyAccessCache=null;
+let client=null,session=null,syncBusy=false,syncTimer=null,retryTimer=null,retryCount=0,lastMessage="",realtimeChannel=null,realtimeTimer=null,realtimeUid="",activeFamilyId=null,familySharingAvailable=false,familyRole="",familyRoleSource="",familyAccessCache=null;
 let syncState="checking",lastSyncAt=localStorage.getItem("agendaInteligente_lastCloudSync")||"";
 const tables=["events","cards","bills","incomes","budgets","debts","debt_payments"];
 function statusInfo(){
@@ -12,7 +12,7 @@ function statusInfo(){
  const state=!connected?"disconnected":!navigator.onLine?"offline":syncState;
  const labels={disconnected:"Entre na sua conta para ativar a sincronização",checking:"Verificando conexão...",idle:"Conectado, aguardando alterações",syncing:"Sincronizando seus registros...",synced:"Sincronização concluída",error:"Falha na última sincronização",offline:"Sem internet — alterações salvas neste aparelho"};
  const when=lastSyncAt?new Date(lastSyncAt).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}):"Ainda não sincronizado";
- return {connected,email:session?.user?.email||"",state,label:labels[state]||labels.checking,lastSyncAt,lastSyncLabel:when,message:lastMessage||"",busy:syncBusy};
+ return {connected,email:session?.user?.email||"",state,label:labels[state]||labels.checking,lastSyncAt,lastSyncLabel:when,message:lastMessage||"",busy:syncBusy,familyRole,familyRoleSource};
 }
 function refreshVisibleStatus(){
  if(activeView==="backup")render();
@@ -306,6 +306,7 @@ async function syncNow(showUI){
   const active=selected||single||null;
   if(active){familyRole=active.member_role||"";if(active.sharing_enabled){activeFamilyId=active.family_id;familySharingAvailable=true;}}
   writeFamilyAccess({activeFamilyId,role:familyRole,sharingEnabled:!!active?.sharing_enabled,updatedAt:new Date().toISOString()});
+  familyRoleSource=familyContextOk?"rpc:get_my_family_sharing_context":"";
   if(familyContextOk){
    /* Remove do aparelho (e da base de comparação, para não gerar exclusões)
       os registros compartilhados de famílias das quais o usuário não faz mais
@@ -323,6 +324,18 @@ async function syncNow(showUI){
   applyTombstones(tombstones,db);
   let remote={};for(const t of tables)remote[t]=await getRows(t);
   const cloudDb=remoteToLocal(remote,activeFamilyId,session.user.id);
+  if(familyRole==="viewer"){
+   /* Somente leitura: edições locais em registros compartilhados são
+      descartadas — a versão da nuvem vence e não é enviada de volta nem
+      gravada na base de comparação. Registros privados não são tocados. */
+   const revertShared=(localRows,remoteRows)=>{
+    const remoteById=new Map(remoteRows.map(x=>[String(x.id),x]));
+    return localRows.map(x=>{const remote=remoteById.get(String(x.id));return remote&&remote.familyId?remote:x;});
+   };
+   ["events","cards","bills","incomes"].forEach(t=>{db[t]=revertShared(db[t],cloudDb[t]);});
+   const remoteDebtById=new Map(cloudDb.debts.map(x=>[String(x.id),x]));
+   db.debts=db.debts.map(d=>{const remote=remoteDebtById.get(String(d.id));return remote&&remote.familyId?{...remote,payments:(remote.payments||[])}:d;});
+  }
   const newConflicts=[...detectConflicts(baselineBeforeSync,db,cloudDb),...mergeBudgets(cloudDb.budgets,cloudDb.budgetMeta,baselineBeforeSync?.budgets,db)];
   const conflictsAdded=recordConflicts(newConflicts);
   ["events","cards","bills","incomes"].forEach(t=>{db[t]=mergeVersioned(db[t],cloudDb[t]);});
@@ -381,6 +394,9 @@ document.querySelectorAll('[data-view="auth"]').forEach(b=>b.addEventListener("c
   client.auth.onAuthStateChange((event,newSession)=>{session=newSession;if(!newSession)stopRealtime();if(event==="PASSWORD_RECOVERY"){lastMessage="Digite e salve sua nova senha abaixo.";activeView="auth";renderAuth("newpassword");}else if(newSession&&event==="SIGNED_IN"){afterLogin();}});
   if(session){startRealtime();lastMessage="Conta conectada. Verificando dados na nuvem...";await syncNow(false);}
  }catch(err){console.warn("Supabase não inicializado:",err);}
+ /* A tela de Backup pode ter nascido com o botão desativado antes da nuvem
+    ficar pronta; este evento pede a ela que se refaça (M19). */
+ window.dispatchEvent(new Event("agenda-cloud-ready"));
 })();
 window.addEventListener("online",()=>{if(session){startRealtime();syncState="idle";lastMessage="Conexão restabelecida. Sincronizando alterações...";syncNow(true);}});
 window.addEventListener("pagehide",()=>{clearTimeout(realtimeTimer);});

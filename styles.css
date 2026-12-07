@@ -453,6 +453,15 @@
 .family-invite-success{display:grid;gap:10px}
 .family-invite-success strong{color:#176b4b;font-size:15px}
 .family-invite-success p{margin:0;color:#526779;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.family-group-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.family-members,.family-invites{flex:1 0 100%;width:100%;display:grid;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid #edf1f5}
+.family-members-heading strong{font-size:12px;color:#315e80;text-transform:uppercase;letter-spacing:.4px}
+.family-member-row,.family-invite-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0}
+.family-member-row>div,.family-invite-row>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.family-member-row strong,.family-invite-row strong{font-size:13px;color:#20384d;overflow-wrap:anywhere}
+.family-member-row small,.family-invite-row small{font-size:11px;color:#7b8996}
+.family-member-actions{display:flex;gap:8px;align-items:center;flex-shrink:0}
+.family-member-actions select{padding:9px 10px;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13px;background:#fff;color:#34495e}
 
 /* Navegação compacta do painel financeiro */
 .finance-tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 0 12px;margin:14px 0 16px;scrollbar-width:thin;-webkit-overflow-scrolling:touch}

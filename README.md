@@ -18,9 +18,21 @@ Esta é uma versão inicial funcional para testes individuais. Ela não é um ap
 
 ## Armazenamento e privacidade
 
-**Os dados ficam apenas no armazenamento local do navegador (localStorage) deste aparelho e perfil de navegador.** Não há servidor, login ou sincronização nesta versão. Se o usuário limpar os dados do navegador, perder o aparelho ou usar outro navegador, os registros podem não estar disponíveis. Faça backups regulares e guarde-os em local seguro.
+**Sem login, os dados ficam apenas no armazenamento local do navegador (localStorage) deste aparelho e perfil de navegador.** Se o usuário limpar os dados do navegador, perder o aparelho ou usar outro navegador, os registros podem não estar disponíveis. Faça backups regulares e guarde-os em local seguro. Com login, os registros também são sincronizados com o Supabase e protegidos por usuário (RLS).
 
 Não cadastre senhas bancárias, números completos de cartões, documentos pessoais ou outras informações altamente confidenciais nesta versão.
+
+## Família compartilhada
+
+- Criação de grupo familiar e convites por e-mail com código e validade de 7 dias; o convidado aceita na tela Família.
+- Lista de integrantes com e-mail, papel e data de entrada, e lista de convites pendentes (só o administrador vê).
+- Papéis: **dono** (administrador: cria o grupo e gerencia integrantes e convites), **editor** (vê e altera registros compartilhados) e **somente leitura** (vê, mas não altera registros compartilhados). O administrador muda o papel de um integrante entre editor e somente leitura. Quando o administrador sai e restam integrantes, o mais antigo assume a administração.
+- **Família ativa**: quem participa de mais de uma família escolhe qual é a ativa na tela Família; os registros novos são compartilhados com ela. Com uma só família, ela é a ativa.
+- **Privacidade por registro**: ao criar compromisso, conta, compra, cartão, receita ou dívida, é possível marcar "Somente eu — não compartilhar com a família". Registros privados nunca são enviados à família nem incluídos na ativação de dados existentes. Orçamentos não têm privacidade por registro (são um mapa mês/categoria sem dono por linha) e seguem o compartilhamento da família. Pagamentos de dívida seguem a privacidade da dívida.
+- **Sair da família**: qualquer integrante pode sair; os próprios registros deixam de ser compartilhados (continuam com a pessoa) e os registros dos demais somem do aparelho. Sendo o último integrante, a família é excluída junto.
+- **Remover integrante e revogar convite**: só o administrador; os registros do integrante removido deixam de ser compartilhados.
+- **Exclusão de conta**: quem é o único integrante da família pode excluir a conta (a família é removida junto). Com outros integrantes, é preciso sair da família primeiro.
+- O papel somente leitura é reforçado também no banco (RLS): mesmo pela API, um integrante somente leitura não consegue inserir, alterar nem excluir registros compartilhados.
 
 ## Recursos financeiros recentes
 
@@ -31,10 +43,7 @@ Não cadastre senhas bancárias, números completos de cartões, documentos pess
 
 ## Limitações conhecidas
 
-- Não há autenticação por e-mail ou Google.
-- Não há sincronização em nuvem nem compartilhamento familiar.
-- Não há perfis, convites, papéis ou permissões.
-- Não há notificações agendadas em segundo plano.
+- Sem login, os dados ficam apenas no armazenamento local do navegador (localStorage) deste aparelho e perfil de navegador. Com login, os registros também são sincronizados com o Supabase.
 - As faturas são calculadas a partir da data de vencimento de cada parcela e do dia de fechamento do cartão; a data exata da compra não é registrada.
 - O registro de compras parceladas cria parcelas mensais a partir do primeiro vencimento informado.
 - O limite disponível é uma estimativa simples baseada nas parcelas não pagas cadastradas, não uma integração com o banco ou emissor do cartão.
@@ -51,10 +60,10 @@ No Android, abra o endereço no Chrome e use o botão **Instalar** do aplicativo
 
 ## Próximas etapas de desenvolvimento
 
-1. Criar backend e banco de dados com regras de acesso por usuário.
+1. ~~Criar backend e banco de dados com regras de acesso por usuário.~~ Concluído (Supabase com RLS).
 2. Validar autenticação, URLs de redirecionamento, sincronização, exclusões e migração no dispositivo real.
-3. Finalizar família compartilhada com privacidade por registro e permissões.
-4. Implementar notificações e lembretes confiáveis.
+3. ~~Finalizar família compartilhada com privacidade por registro e permissões.~~ Concluído.
+4. ~~Implementar notificações e lembretes confiáveis.~~ Concluído (push com Edge Function e cron de 15 minutos).
 5. Criar testes automatizados e avaliar empacotamento Android nativo.
 
 ## Desenvolvimento

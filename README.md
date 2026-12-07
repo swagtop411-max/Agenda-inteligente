@@ -82,12 +82,15 @@ O projeto agora contém:
 - Service worker que exibe notificações e abre o aplicativo ao tocar.
 - Edge Function `supabase/functions/send-push/index.ts`, que verifica contas vencendo em 3 dias, 1 dia e no dia, contas atrasadas, compromissos de amanhã e compromissos dentro de 1 hora.
 - Script `supabase/push_setup.sql` para agendar a verificação a cada 15 minutos usando Supabase Cron e Vault.
+- A função também responde a GET com `{ "configured": true/false }` para o aplicativo saber se o envio já foi configurado, sem expor nenhum segredo. Depois de autorizar, o aplicativo mostra "ativadas" quando o serviço está pronto e avisa quando ainda falta configurar no painel.
 
 **Ainda exige configuração no painel Supabase antes de enviar push real:**
 1. Executar o arquivo `supabase/push_tables.sql` no SQL Editor para criar as tabelas de inscrições e histórico de notificações.
-2. Publicar a Edge Function `send-push` (pasta `supabase/functions/send-push`).
-3. Configurar os secrets `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY` na função.
-4. Executar `supabase/push_setup.sql` após substituir o marcador da chave service_role pela chave secreta do projeto. Não publicar essa chave no GitHub, em mensagens ou no código do navegador.
+2. Publicar a Edge Function `send-push` (pasta `supabase/functions/send-push`) com a verificação JWT do gateway DESATIVADA (a função valida o cron pelo cabeçalho `x-app-secret`).
+3. Gerar um segredo aleatório dedicado ao cron: `openssl rand -hex 32`. Configurar os secrets da função: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `APP_SERVICE_ROLE_KEY` (chave service_role do projeto, usada só para o acesso ao banco dentro da função) e `APP_CRON_SECRET` (o segredo aleatório gerado — o mesmo valor usado no passo 4).
+4. Executar `supabase/push_setup.sql` após substituir o marcador `COLE_AQUI_UM_SEGREDO_ALEATORIO_PARA_O_CRON` pelo mesmo segredo do passo 3.
 5. Abrir o aplicativo, entrar na conta e tocar em **Ativar notificações** no painel inicial. Autorizar o Android.
+
+**Segurança — leia antes de configurar:** o segredo do cron (`APP_CRON_SECRET`) precisa ser um valor aleatório criado só para isso. NUNCA use a chave service_role como segredo do cron: quem tiver a service_role tem acesso total ao banco, ignorando o RLS. Não publique nenhum segredo no GitHub, em mensagens ou no código do navegador.
 
 A chave pública VAPID usada no front-end é pública por definição. A chave privada deve ficar somente nos secrets do Supabase. A inscrição é por aparelho; cada aparelho precisa autorizar separadamente. Os horários seguem o fuso America/Sao_Paulo e a verificação é feita a cada 15 minutos. O navegador/Android pode aplicar suas próprias restrições de economia de bateria e entrega.

@@ -20,6 +20,16 @@ async function getContext(){
  return {session,client};
 }
 function setMessage(text,error){const el=document.getElementById("pushMessage");if(el){el.textContent=text;el.classList.toggle("error",!!error);}}
+// Consulta o status da função send-push (GET público, sem segredos):
+// true = serviço de envio configurado; false = ainda falta configurar no painel;
+// null = não foi possível verificar (ex.: sem internet ou função ainda não publicada).
+async function checkBackend(client){
+ try{
+  const {data,error}=await client.functions.invoke("send-push",{method:"GET"});
+  if(error||!data||typeof data.configured!=="boolean")return null;
+  return data.configured;
+ }catch(_){return null;}
+}
 async function refresh(){
  const state=document.getElementById("pushState");if(!state)return;
  const enable=document.getElementById("enablePush"),disable=document.getElementById("disablePush");
@@ -47,7 +57,10 @@ async function enable(){
   if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:toBytes(VAPID_PUBLIC_KEY)});
   const {error}=await client.from("push_subscriptions").upsert({user_id:session.user.id,endpoint:sub.endpoint,subscription:sub.toJSON(),updated_at:new Date().toISOString()},{onConflict:"user_id,endpoint"});
   if(error)throw error;
-  setMessage("Notificações autorizadas neste aparelho. Falta concluir a ativação do serviço de envio no Supabase.");
+  const backendReady=await checkBackend(client);
+  if(backendReady===true)setMessage("Notificações ativadas neste aparelho. Você receberá os avisos de contas e compromissos.");
+  else if(backendReady===false)setMessage("Notificações autorizadas neste aparelho. Falta concluir a ativação do serviço de envio no Supabase — configure a função send-push no painel.");
+  else setMessage("Notificações autorizadas neste aparelho. Não foi possível verificar o serviço de envio agora.");
   await refresh();
  }catch(e){setMessage(e.message||"Não foi possível ativar as notificações.",true);}
  finally{if(button)button.disabled=false;}

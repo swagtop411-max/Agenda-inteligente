@@ -2,7 +2,15 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const appSecret = Deno.env.get("APP_SERVICE_ROLE_KEY") ?? "";
+// Chave service_role: usada SOMENTE para o acesso ao banco dentro da função.
+// NUNCA use esta chave como segredo do cron — quem tiver a service_role tem
+// acesso total ao banco, ignorando o RLS.
+const serviceRoleKey = Deno.env.get("APP_SERVICE_ROLE_KEY") ?? "";
+// Segredo dedicado do cron: um valor aleatório criado só para autenticar as
+// chamadas do agendador (cabeçalho x-app-secret). Deve ser o mesmo valor
+// configurado como APP_CRON_SECRET nos secrets da função e guardado no Vault
+// pelo push_setup.sql. Gere com: openssl rand -hex 32
+const cronSecret = Deno.env.get("APP_CRON_SECRET") ?? "";
 const vapidPublicKey = Deno.env.get("VAPID_PUBLIC_KEY") ?? "";
 const vapidPrivateKey = Deno.env.get("VAPID_PRIVATE_KEY") ?? "";
 
@@ -12,12 +20,12 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8" },
   });
 
-if (!supabaseUrl || !appSecret || !vapidPublicKey || !vapidPrivateKey) {
+if (!supabaseUrl || !serviceRoleKey || !cronSecret || !vapidPublicKey || !vapidPrivateKey) {
   console.error("Configuração incompleta: confira os secrets da Edge Function.");
 }
 
-const db = supabaseUrl && appSecret
-  ? createClient(supabaseUrl, appSecret, {
+const db = supabaseUrl && serviceRoleKey
+  ? createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     })
   : null;
@@ -58,20 +66,33 @@ function daysBetween(date: string, today: string) {
 }
 
 Deno.serve(async (req) => {
+  // Verificação de status usada pelo aplicativo para avisar se o envio já
+  // foi configurado. Não exige autenticação e não expõe nenhum segredo:
+  // responde apenas se a configuração está completa ou não.
+  if (req.method === "GET") {
+    return json({
+      configured: Boolean(
+        supabaseUrl && serviceRoleKey && cronSecret && vapidPublicKey && vapidPrivateKey,
+      ),
+    });
+  }
+
   if (req.method !== "POST") {
     return json({ error: "Use o método POST." }, 405);
   }
 
-  if (!supabaseUrl || !appSecret || !vapidPublicKey || !vapidPrivateKey || !db) {
+  if (!supabaseUrl || !serviceRoleKey || !cronSecret || !vapidPublicKey || !vapidPrivateKey || !db) {
     return json({
-      error: "Configuração incompleta. Confira APP_SERVICE_ROLE_KEY, VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY nos secrets.",
+      error: "Configuração incompleta. Confira APP_SERVICE_ROLE_KEY, APP_CRON_SECRET, VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY nos secrets.",
     }, 500);
   }
 
   // A função deve ser publicada com a verificação JWT do gateway desativada.
   // O segredo é validado aqui por um cabeçalho próprio, usado somente pelo cron.
+  // APP_CRON_SECRET é um segredo aleatório dedicado a esse uso: NUNCA use a
+  // chave service_role (APP_SERVICE_ROLE_KEY) como segredo do cron.
   const suppliedSecret = req.headers.get("x-app-secret") ?? "";
-  if (!suppliedSecret || suppliedSecret !== appSecret) {
+  if (!suppliedSecret || suppliedSecret !== cronSecret) {
     return json({ error: "Não autorizado." }, 401);
   }
 

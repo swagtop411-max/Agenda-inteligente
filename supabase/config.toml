@@ -1,0 +1,17 @@
+# Agenda Inteligente — configuração do Supabase CLI.
+#
+# S-C3: a Edge Function send-push DEVE ser publicada com a verificação JWT do
+# gateway DESATIVADA. O cron de push_setup.sql chama a função sem cabeçalho
+# Authorization (só x-app-secret, validado dentro da função em
+# supabase/functions/send-push/index.ts); com verify_jwt ativado, cada chamada
+# do cron devolve 401 e nenhum push é enviado. Sem este arquivo no repositório,
+# um novo deploy pelo CLI voltaria ao padrão (verify_jwt = true) e quebraria
+# o envio de notificações em silêncio.
+#
+# PENDENTE DE VERIFICAÇÃO AO VIVO (não feito neste PR): confirmar no painel do
+# Supabase que a função send-push implantada está com verify_jwt desligado e
+# que uma execução do cron agenda-inteligente-send-push retorna
+# sent/skipped/evaluated, e não 401.
+
+[functions.send-push]
+verify_jwt = false

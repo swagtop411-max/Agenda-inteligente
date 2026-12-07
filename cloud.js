@@ -148,7 +148,12 @@ function writeFamilyAccess(access){
 function getFamilyAccess(){return readFamilyAccess();}
 function readBaseline(){try{return JSON.parse(localStorage.getItem(baselineKey())||"null");}catch{return null;}}
 function readTombstones(){try{const x=JSON.parse(localStorage.getItem(tombstoneKey())||"[]");return Array.isArray(x)?x:[];}catch{return [];}}
-function writeTombstones(rows){localStorage.setItem(tombstoneKey(),JSON.stringify(rows));}
+/* S-C6: persistência local nunca lança (ex.: QuotaExceededError). Sem espaço,
+   a sincronização registra o aviso e segue com os dados em memória em vez de
+   abortar e deixar o aplicativo num estado inconsistente. */
+function safeSetItem(key,value){try{localStorage.setItem(key,value);return true;}catch(err){console.warn("Agenda Inteligente: não foi possível persistir no armazenamento local:",key,err);return false;}}
+function persistLocal(){return safeSetItem(KEY,JSON.stringify(db));}
+function writeTombstones(rows){safeSetItem(tombstoneKey(),JSON.stringify(rows));}
 /* Conflitos: quando o mesmo registro muda nos dois lados desde a última
    sincronização, a versão descartada fica registrada aqui (só neste aparelho)
    para conferência — ela pode ser recuperada de um backup JSON anterior.
@@ -312,8 +317,8 @@ async function syncNow(showUI){
       parte e que não são dele. Os registros continuam na nuvem com os demais. */
    const baselineForPurge=readBaseline();
    if(purgeOrphanFamilyRows(familyContexts.map(c=>c.family_id),db,baselineForPurge,session.user.id)){
-    localStorage.setItem(KEY,JSON.stringify(db));
-    if(baselineForPurge)localStorage.setItem(baselineKey(),JSON.stringify(baselineForPurge));
+    persistLocal();
+    if(baselineForPurge)safeSetItem(baselineKey(),JSON.stringify(baselineForPurge));
    }
   }
   const baselineBeforeSync=readBaseline();
@@ -333,7 +338,7 @@ async function syncNow(showUI){
    return {...d,payments:mergeVersioned(d.payments||[],remoteDebt.payments||[])};
   });
   applyTombstones(tombstones,db);
-  localStorage.setItem(KEY,JSON.stringify(db));
+  persistLocal();
   const rows=localToRemote(db,remote,activeFamilyId,session.user.id,familyRole);
   await pushLocal(rows,remote,tombstones);
   remote={};for(const t of tables)remote[t]=await getRows(t);
@@ -346,10 +351,10 @@ async function syncNow(showUI){
   });
   mergeBudgets(confirmed.budgets,confirmed.budgetMeta,baselineBeforeSync?.budgets,db);
   applyTombstones(tombstones,db);
-  localStorage.setItem(KEY,JSON.stringify(db));
+  persistLocal();
   await cleanupTombstones();
-  localStorage.setItem(baselineKey(),JSON.stringify(db));
-  lastSyncAt=new Date().toISOString();localStorage.setItem("agendaInteligente_lastCloudSync",lastSyncAt);
+  safeSetItem(baselineKey(),JSON.stringify(db));
+  lastSyncAt=new Date().toISOString();safeSetItem("agendaInteligente_lastCloudSync",lastSyncAt);
   retryCount=0;clearTimeout(retryTimer);syncState="synced";
   lastMessage="Sincronização segura concluída. "+db.events.length+" compromisso(s), "+db.bills.length+" parcela(s), "+db.cards.length+" cartão(ões), "+db.incomes.length+" receita(s) e "+db.debts.length+" dívida(s) disponíveis.";
   if(conflictsAdded)lastMessage+=" "+conflictsAdded+" conflito(s) de sincronização registrado(s) — veja em Backup e segurança.";
@@ -370,8 +375,12 @@ function queueSync(){
  syncState="idle";
  syncTimer=setTimeout(()=>syncNow(false),1800);
 }
+/* S-C6: o save() original nunca lança (app.js) e o registro de alterações
+   também não pode derrubar o salvamento: antes, um erro em trackLocalChanges
+   (ex.: lápide sem espaço) impedia o originalSave() e o registro se perdia.
+   A sincronização só é enfileirada quando o salvamento local deu certo. */
 const originalSave=save;
-save=function(){trackLocalChanges();originalSave();queueSync();};
+save=function(){try{trackLocalChanges();}catch(err){console.error("Agenda Inteligente: falha ao registrar alterações locais:",err);}const ok=originalSave();if(ok!==false)queueSync();return ok;};
 const originalSetView=setView;
 setView=function(v){if(v==="auth"||v==="account"){activeView="auth";try{localStorage.setItem("agendaInteligente_activeView","auth");}catch{}if(location.hash!=="#view=auth")history.replaceState(null,"","#view=auth");renderAuth();return;}originalSetView(v);};
 document.querySelectorAll('[data-view="auth"]').forEach(b=>b.addEventListener("click",()=>{activeView="auth";try{localStorage.setItem("agendaInteligente_activeView","auth");}catch{}if(location.hash!=="#view=auth")history.replaceState(null,"","#view=auth");renderAuth();}));

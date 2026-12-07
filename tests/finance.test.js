@@ -46,6 +46,24 @@ test("addMonths e addDays respeitam o fim do mês e a virada do ano", () => {
   assert.equal(addDays("2026-12-25", 7), "2027-01-01");
 });
 
+// S-C5: mês vazio (seletor limpo) virava "-01" e addMonths lançava RangeError
+// no toISOString(), derrubando o render do financeiro. Entrada inválida
+// devolve "" em vez de lançar.
+test("addMonths e addDays com data inválida devolvem string vazia sem lançar", () => {
+  assert.equal(addMonths("", 1), "");
+  assert.equal(addMonths("-01", 0), "");
+  assert.equal(addMonths("não-data", 1), "");
+  assert.equal(addMonths("2026-13-01", 1), "");
+  assert.equal(addMonths(null, 1), "");
+  assert.equal(addMonths(undefined, 1), "");
+  assert.equal(addDays("", 7), "");
+  assert.equal(addDays("não-data", 1), "");
+  assert.equal(addDays(null, 1), "");
+  // Valores válidos continuam funcionando.
+  assert.equal(addMonths("2026-12-15", 1), "2027-01-15");
+  assert.equal(addDays("2026-12-25", 7), "2027-01-01");
+});
+
 test("clampDay ajusta dias 29/30/31 para o último dia do mês", () => {
   assert.equal(clampDay(2026, 2, 31), 28);
   assert.equal(clampDay(2024, 2, 31), 29);
@@ -222,6 +240,21 @@ test("forecastRows prevê 6 meses com receitas, contas e pagamentos de dívida",
   assert.equal(rows[2].balance, -700);
   const nov = forecastRows(db, "2026-11");
   assert.deepEqual(nov.map((r) => r.month), ["2026-11", "2026-12", "2027-01", "2027-02", "2027-03", "2027-04"]);
+});
+
+// S-C5: mês vazio ou inválido não gera previsão (antes, forecastRows(db, "")
+// chamava addMonths("-01") e lançava RangeError, derrubando o financeiro).
+test("forecastRows com mês vazio ou inválido devolve lista vazia sem lançar", () => {
+  const db = {incomes: [], bills: [], debts: []};
+  assert.deepEqual(forecastRows(db, ""), []);
+  assert.deepEqual(forecastRows(db, null), []);
+  assert.deepEqual(forecastRows(db, undefined), []);
+  assert.deepEqual(forecastRows(db, "2026-13"), []);
+  assert.deepEqual(forecastRows(db, "dezembro"), []);
+  // Mês válido continua gerando as 6 linhas.
+  const valid = forecastRows(db, "2026-12");
+  assert.equal(valid.length, 6);
+  assert.equal(valid[0].month, "2026-12");
 });
 
 test("parseIncomeTitle e incomeTitle fazem ida e volta", () => {

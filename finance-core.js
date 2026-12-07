@@ -5,9 +5,12 @@
    localStorage, document ou window. */
 function parseMoney(value){let raw=String(value??"").trim().replace(/R\$/gi,"").replace(/\s/g,"");if(!raw)return 0;const comma=raw.lastIndexOf(","),dot=raw.lastIndexOf(".");if(comma>=0){raw=raw.replace(/\./g,"").replace(",",".");}else if(dot>=0){const decimals=raw.length-dot-1;if(decimals===1||decimals===2)raw=raw.slice(0,dot).replace(/\./g,"")+"."+raw.slice(dot+1);else raw=raw.replace(/\./g,"");}const number=Number(raw);return Number.isFinite(number)?Math.round(number*100)/100:0;}
 function formatMoneyInput(value,complete=false){let raw=String(value??"").replace(/[^0-9,]/g,"");const hasComma=raw.includes(",");const parts=raw.split(",");let integer=(parts[0]||"").replace(/\D/g,"").replace(/^0+(?=\d)/,"");integer=integer.replace(/\B(?=(\d{3})+(?!\d))/g,".");let decimals=(parts[1]||"").replace(/\D/g,"").slice(0,2);if(complete&&!hasComma)decimals="00";if(complete&&hasComma)decimals=decimals.padEnd(2,"0");return integer+(hasComma||complete?","+decimals:"");}
-function addMonths(s,n){let d=new Date(s+"T12:00:00"),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d.toISOString().slice(0,10);}
+/* S-C5: entradas inválidas (ex.: mês vazio "" -> "-01") devolvem "" em vez de
+   lançar RangeError no toISOString() de uma data inválida. */
+function addMonths(s,n){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s||"")))return "";let d=new Date(s+"T12:00:00");if(Number.isNaN(d.getTime()))return "";const day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d.toISOString().slice(0,10);}
 function addDays(dateString,days){
- const d=new Date(dateString+"T12:00:00");d.setDate(d.getDate()+days);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(String(dateString||"")))return "";
+ const d=new Date(dateString+"T12:00:00");if(Number.isNaN(d.getTime()))return "";d.setDate(d.getDate()+days);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 }
 // Faturas do cartão: cada parcela pertence à fatura cujo vencimento cai no mesmo mês
 // da data de vencimento da parcela. O fechamento é o dia "closing" do cartão e o
@@ -127,7 +130,11 @@ function cashflowMovements(incomes,expenses){
 /* Previsão de 6 meses a partir do mês selecionado: receitas cadastradas menos
    contas pendentes e pagamentos de dívida registrados em cada mês. */
 function forecastRows(db,selectedMonth){
+ /* S-C5: mês vazio ou inválido (ex.: seletor limpo) não gera previsão:
+    sem a guarda, addMonths("-01") lançava RangeError e derrubava o render. */
+ if(!/^\d{4}-\d{2}$/.test(String(selectedMonth||"")))return [];
  const baseDate=selectedMonth+"-01";
+ if(!addMonths(baseDate,0))return [];
  return Array.from({length:6},(_,index)=>{
   const monthKey=addMonths(baseDate,index).slice(0,7);
   const futureIncome=(db.incomes||[]).filter(x=>String(x.date||"").startsWith(monthKey)).reduce((sum,x)=>sum+(Number(x.amount)||0),0);

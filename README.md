@@ -53,7 +53,7 @@ Não cadastre senhas bancárias, números completos de cartões, documentos pess
 - As faturas são calculadas a partir da data de vencimento de cada parcela e do dia de fechamento do cartão; a data exata da compra não é registrada.
 - O registro de compras parceladas cria parcelas mensais a partir do primeiro vencimento informado.
 - O limite disponível é uma estimativa simples baseada nas parcelas não pagas cadastradas, não uma integração com o banco ou emissor do cartão.
-- Não há testes automatizados: a validação atual é a verificação de sintaxe do JavaScript e do manifesto no GitHub Actions (ver "Desenvolvimento").
+- Os testes automatizados em `tests/` cobrem a lógica financeira, a sincronização e as regras de família sem banco de dados; as regras que dependem do Supabase (RPCs e RLS) só podem ser validadas no projeto (ver "Desenvolvimento").
 - Os ícones do PWA são apenas SVG; ainda faltam os PNG 192×192 e 512×512 recomendados para o prompt de instalação no Android.
 
 ## Publicar com GitHub Pages
@@ -79,7 +79,15 @@ Ainda aberto:
 
 ## Desenvolvimento
 
-O projeto é estático: `index.html`, `styles.css` e `app.js` (mais `cloud.js`, `family.js`, `push.js` e `sw.js`). O GitHub Actions (`.github/workflows/validate.yml`) valida em cada alteração na `main`: sintaxe JavaScript de `app.js`, `cloud.js`, `family.js` e `push.js` (não cobre `sw.js` nem as Edge Functions) e o JSON do manifesto, e verifica a presença de `index.html`, `styles.css`, `app.js`, `cloud.js` e `sw.js`. Não há testes automatizados.
+O projeto é estático: `index.html`, `styles.css` e `app.js` (mais `cloud.js`, `family.js`, `push.js` e `sw.js`). A lógica pura vive em `finance-core.js` (finanças) e `sync-core.js` (sincronização e família), carregados antes de `app.js`; os testes importam as mesmas funções. O GitHub Actions (`.github/workflows/validate.yml`) valida em cada alteração na `main`: sintaxe JavaScript de `finance-core.js`, `sync-core.js`, `app.js`, `cloud.js`, `family.js`, `push.js` e `sw.js`, os testes automatizados, o JSON do manifesto, a presença dos arquivos do aplicativo e a checagem de tipos das Edge Functions com Deno (`deno check` em `supabase/functions/send-push/index.ts` e `supabase/functions/delete-account/index.ts`).
+
+Para rodar os testes localmente, sem instalar nada (Node 20 ou mais recente):
+
+```sh
+node --test "tests/*.test.js"
+```
+
+Os testes em `tests/` cobrem: fórmulas financeiras (`finance.test.js`: parcelamento, faturas por fechamento/vencimento, edição de parcela, simulador Bola de neve/Avalanche, fluxo de caixa e previsão de 6 meses), sincronização (`sync.test.js`: mesclagem por versão, detecção de conflitos, orçamentos, deduplicação do histórico de conflitos, lápides e conversão local/remoto), regras de família sem banco de dados (`family.test.js`: papéis e bloqueio do somente leitura) e o carregamento dos scripts do aplicativo (`load.test.js`: carrega os arquivos na ordem do `index.html` num navegador simulado e confirma que a tela inicial renderiza). As regras que dependem do Supabase (funções RPC, políticas RLS e o envio real de push) não rodam no CI e precisam ser validadas no projeto.
 
 ## Backend Supabase
 

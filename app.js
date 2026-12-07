@@ -16,9 +16,6 @@ let activeView=readSavedView();
 let agendaSearch="",financeSearch="",financeCategory="Todos",financeStatus="all",cardsSearch="";
 const $=s=>document.querySelector(s);
 const money=n=>Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
-function parseMoney(value){let raw=String(value??"").trim().replace(/R\$/gi,"").replace(/\s/g,"");if(!raw)return 0;const comma=raw.lastIndexOf(","),dot=raw.lastIndexOf(".");if(comma>=0){raw=raw.replace(/\./g,"").replace(",",".");}else if(dot>=0){const decimals=raw.length-dot-1;if(decimals===1||decimals===2)raw=raw.slice(0,dot).replace(/\./g,"")+"."+raw.slice(dot+1);else raw=raw.replace(/\./g,"");}const number=Number(raw);return Number.isFinite(number)?Math.round(number*100)/100:0;}
-function formatMoneyInput(value,complete=false){let raw=String(value??"").replace(/[^0-9,]/g,"");const hasComma=raw.includes(",");const parts=raw.split(",");let integer=(parts[0]||"").replace(/\D/g,"").replace(/^0+(?=\d)/,"");integer=integer.replace(/\B(?=(\d{3})+(?!\d))/g,".");let decimals=(parts[1]||"").replace(/\D/g,"").slice(0,2);if(complete&&!hasComma)decimals="00";if(complete&&hasComma)decimals=decimals.padEnd(2,"0");return integer+(hasComma||complete?","+decimals:"");}
-function bindMoneyInputs(root){root.querySelectorAll("[data-money]").forEach(input=>{input.type="text";input.inputMode="decimal";input.autocomplete="off";input.addEventListener("blur",()=>{if(input.value.trim())input.value=Number(parseMoney(input.value)).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});});});}
 const fmt=d=>new Date(d+"T12:00:00").toLocaleDateString("pt-BR");
 function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function save(){localStorage.setItem(KEY,JSON.stringify(db));render();}
@@ -26,56 +23,12 @@ function save(){localStorage.setItem(KEY,JSON.stringify(db));render();}
    admin = dono, member = editor, viewer = somente leitura. */
 function familyAccess(){return window.AgendaInteligenteCloud?.getFamilyAccess?.()||null;}
 function isFamilyViewer(){const a=familyAccess();return !!(a&&a.role==="viewer");}
-function recordIsShared(rec){return !!(rec&&rec.familyId);}
-function viewerBlocksRecord(rec){return isFamilyViewer()&&recordIsShared(rec);}
+function viewerBlocksRecord(rec){return isViewerBlocked(rec,familyAccess());}
 function viewerBlockMessage(){alert("Você tem acesso somente leitura nesta família e não pode alterar registros compartilhados. Peça ao administrador para mudar seu papel para editor.");}
 function privacyFieldHtml(forcePrivate){
  const access=familyAccess();
  if(!(access&&access.sharingEnabled))return "";
  return '<div class="field"><label class="checkbox-field"><input name="isPrivate" type="checkbox" '+(forcePrivate?"checked disabled":"")+'> Somente eu — não compartilhar com a família</label>'+(forcePrivate?'<small class="muted">Seu papel nesta família é somente leitura: novos registros ficam só para você.</small>':'<small class="muted">Marcado: só você vê este registro. Desmarcado: os integrantes da família ativa também veem.</small>')+'</div>';
-}
-function addMonths(s,n){let d=new Date(s+"T12:00:00"),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d.toISOString().slice(0,10);}
-// Faturas do cartão: cada parcela pertence à fatura cujo vencimento cai no mesmo mês
-// da data de vencimento da parcela. O fechamento é o dia "closing" do cartão e o
-// vencimento da fatura é o dia "due": se o vencimento é depois do fechamento, a fatura
-// fecha e vence no mesmo mês; se o vencimento é no dia do fechamento ou antes, a fatura
-// fecha no mês anterior e vence no mês da parcela. Dias 29/30/31 são ajustados para o
-// último dia do mês quando o mês é mais curto. Sem fechamento/vencimento cadastrado,
-// a parcela não é alocada a nenhuma fatura (comportamento antigo é mantido).
-function clampDay(year,month,day){return Math.max(1,Math.min(day,new Date(year,month,0).getDate()));}
-function invoiceMonthLabel(dateString){const months=["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];return months[Number(String(dateString||"").slice(5,7))-1]+"/"+String(dateString||"").slice(0,4);}
-function invoiceDatesFor(card,dueDate){
- const closing=Number(card&&card.closing),dueDay=Number(card&&card.due);
- if(!closing||!dueDay||!/^\d{4}-\d{2}-\d{2}$/.test(String(dueDate||"")))return null;
- const year=Number(dueDate.slice(0,4)),month=Number(dueDate.slice(5,7));
- let closeYear=year,closeMonth=month;
- if(dueDay<=closing){closeMonth--;if(closeMonth<1){closeMonth=12;closeYear--;}}
- const closeDay=clampDay(closeYear,closeMonth,closing);
- const closingDate=closeYear+"-"+String(closeMonth).padStart(2,"0")+"-"+String(closeDay).padStart(2,"0");
- let dueYear=closeYear,dueMonth=closeMonth;
- if(dueDay<=closing){dueMonth++;if(dueMonth>12){dueMonth=1;dueYear++;}}
- const dueDayClamped=clampDay(dueYear,dueMonth,dueDay);
- return {closing:closingDate,due:dueYear+"-"+String(dueMonth).padStart(2,"0")+"-"+String(dueDayClamped).padStart(2,"0")};
-}
-function groupCardInvoices(card,bills){
- const map=new Map();
- bills.filter(x=>x.cardId===card.id).forEach(bill=>{
-  const dates=invoiceDatesFor(card,bill.date);if(!dates)return;
-  if(!map.has(dates.closing))map.set(dates.closing,{closing:dates.closing,due:dates.due,items:[]});
-  map.get(dates.closing).items.push(bill);
- });
- const invoices=[...map.values()].sort((a,b)=>a.due.localeCompare(b.due)||a.closing.localeCompare(b.closing));
- invoices.forEach(inv=>{
-  inv.items.sort((a,b)=>(a.date||"").localeCompare(b.date||"")||(Number(a.part)||0)-(Number(b.part)||0));
-  inv.total=inv.items.reduce((n,x)=>n+(Number(x.amount)||0),0);
-  inv.paidTotal=inv.items.filter(x=>x.paid).reduce((n,x)=>n+(Number(x.amount)||0),0);
-  inv.pendingTotal=Math.round((inv.total-inv.paidTotal)*100)/100;
- });
- return invoices;
-}
-function pickCurrentInvoice(invoices,today){
- if(!invoices.length)return null;
- return invoices.find(inv=>inv.due>=today||inv.pendingTotal>0)||invoices[invoices.length-1];
 }
 function invoiceBlockHTML(inv,label){
  const items=inv.items.map(x=>'<div class="card-invoice-row"><div><strong>'+esc(x.title)+'</strong><small>Parcela '+x.part+'/'+x.count+' · Vencimento '+fmt(x.date)+'</small></div><div class="card-invoice-side"><b>'+money(x.amount)+'</b><span class="pill '+(x.paid?"paid":"")+'">'+(x.paid?"Pago":"Pendente")+'</span></div></div>').join("");
@@ -118,31 +71,7 @@ if(menuToggle&&mainSidebar){
  }));
 }
 function row(title,sub,amount="",paid=null,action=""){return '<div class="list-item"><div><strong>'+esc(title)+'</strong><small>'+esc(sub)+'</small></div><div style="text-align:right">'+(amount?'<strong>'+money(amount)+'</strong> ':"")+(paid===null?"":'<span class="pill '+(paid?"paid":"")+'">'+(paid?"Pago":"Pendente")+'</span>')+action+'</div></div>';}
-/* Receitas guardam o tipo no próprio título ("Salário · dia 05 · detalhe").
-   Na edição, o tipo e a identificação são recuperados do título. */
-function parseIncomeTitle(title){
- const t=String(title||"");
- const prefixes={salary_05:"Salário · dia 05",salary_20:"Salário · dia 20",other:"Outros recebimentos"};
- for(const kind of Object.keys(prefixes)){
-  const prefix=prefixes[kind];
-  if(t===prefix)return {kind,detail:""};
-  if(t.startsWith(prefix+" · "))return {kind,detail:t.slice(prefix.length+3)};
- }
- return {kind:"other",detail:t};
-}
-function incomeTitle(kind,detail){
- const labels={salary_05:"Salário · dia 05",salary_20:"Salário · dia 20",other:"Outros recebimentos"};
- const prefix=labels[kind]||"Outros recebimentos";
- const d=String(detail||"").trim();
- return d?prefix+" · "+d:prefix;
-}
 /* Valores iniciais do formulário de edição, por tipo. */
-function fieldValuesFor(type,rec){
- if(type==="event")return {title:rec.title||"",date:rec.date||"",time:rec.time||""};
- if(type==="card")return {title:rec.title||"",limit:Number(rec.limit)||0,closing:rec.closing||"",due:rec.due||""};
- if(type==="income"){const parsed=parseIncomeTitle(rec.title);return {incomeKind:parsed.kind,title:parsed.detail,amount:Number(rec.amount)||0,date:rec.date||""};}
- return {};
-}
 function openForm(type,editId=""){
  const current=editId?(type==="event"?db.events.find(x=>x.id===editId):type==="income"?db.incomes.find(x=>x.id===editId):type==="card"?db.cards.find(x=>x.id===editId):null):null;
  const configs={
@@ -221,10 +150,7 @@ function openForm(type,editId=""){
   if(type==="budget"){if(!db.budgets[f.month])db.budgets[f.month]={};db.budgets[f.month][f.category]=parseMoney(f.amount);if(!db.budgetUpdatedAt||typeof db.budgetUpdatedAt!=="object")db.budgetUpdatedAt={};db.budgetUpdatedAt[f.month+"|"+f.category]=new Date().toISOString();}
   if(type==="bill"||type==="purchase"){
    const count=Math.max(1,Math.min(120,+f.installments||1));
-   const total=cents(f.amount);
-   const base=Math.floor(total/count);
-   const remainder=total-(base*count);
-   const amounts=Array.from({length:count},(_,i)=>(base+(i<remainder?1:0))/100);
+   const amounts=splitInstallments(cents(f.amount),count).map(c=>c/100);
    amounts.forEach((amount,i)=>db.bills.push({id:crypto.randomUUID(),groupId:id,title:f.title,amount,date:addMonths(f.date,i),part:i+1,count,paid:false,cardId:f.cardId||"",category:f.category||"Outros",kind:type,isPrivate}));
   }
   root.innerHTML="";save();
@@ -268,19 +194,7 @@ function drawFinancialAlerts(selected,incomes,expenses,incomeTotal,expenseTotal,
  const label={critical:"Ação necessária",warning:"Atenção",attention:"Monitorar",good:"Situação estável"};
  root.innerHTML='<div class="alert-overview"><div class="alert-overview-main"><span class="alert-status '+alerts[0].level+'">'+label[alerts[0].level]+'</span><strong>'+alerts.filter(x=>x.level!=="good").length+' alerta(s) ativo(s) neste mês</strong></div><div class="alert-metrics"><div><small>Renda comprometida</small><b>'+ratio.toFixed(1).replace(".",",")+'%</b></div><div><small>Despesas essenciais cadastradas</small><b>'+money(essentialSpend)+'</b></div><div><small>Parcelas prioritárias</small><b>'+money(priorityMinimum)+'</b></div></div></div><div class="financial-alert-list">'+alerts.map(x=>'<article class="financial-alert '+x.level+'"><span class="financial-alert-mark">'+(x.level==="critical"?"!":x.level==="good"?"✓":"•")+'</span><div><strong>'+x.title+'</strong><p>'+x.text+'</p></div></article>').join("")+'</div><p class="alert-disclaimer">Análise baseada somente nos valores e classificações que você cadastrou. As parcelas prioritárias são exibidas separadamente e não são somadas novamente às despesas, para evitar duplicidade. O aplicativo não consulta bancos, contratos ou serviços públicos.</p>';
 }
-function addDays(dateString,days){
- const d=new Date(dateString+"T12:00:00");d.setDate(d.getDate()+days);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
-}
-function debtPaymentExpensesForMonth(month){
- return db.debts.flatMap(debt=>(Array.isArray(debt.payments)?debt.payments:[])
-  .filter(payment=>{
-   if(!String(payment.date||"").startsWith(month)||payment.includeInFinance===false)return false;
-   if(payment.includeInFinance===true)return true;
-   const cents=Math.round((Number(payment.amount)||0)*100);
-   return !db.bills.some(bill=>String(bill.date||"")===String(payment.date||"")&&Math.round((Number(bill.amount)||0)*100)===cents);
-  })
-  .map(payment=>({id:payment.id,title:"Pagamento de "+debt.title,amount:Number(payment.amount)||0,date:payment.date,paid:true,category:"Contas e serviços",kind:"debtPayment",note:payment.note||""})));
-}
+function debtPaymentExpensesForMonth(month){return debtPaymentExpenses(month,db.debts,db.bills);}
 function drawFinanceCalendar(month,expenses,incomes){
  const root=$("#financeCalendar"),details=$("#calendarDayDetails");if(!root||!details)return;
  const [year,mon]=month.split("-").map(Number),first=new Date(year,mon-1,1),days=new Date(year,mon,0).getDate(),offset=(first.getDay()+6)%7;
@@ -334,33 +248,6 @@ function openDebtPayment(debtId,paymentId=""){
  };
 }
 
-function simulateDebtStrategy(items,monthlyBudget,method){
- const rows=items.map(x=>({id:x.id,title:x.title,balance:Math.round(Math.max(0,Number(x.balance)||0)*100),minimum:Math.round(Math.max(0,Number(x.minimum)||0)*100),rate:Math.max(0,Number(x.interest)||0)/100,priority:(x.type==="mandatory"||x.type==="essential")?0:1,payoffMonth:null}));
- if(!rows.length)return {months:0,interest:0,paid:0,success:true,schedule:[],payoffs:[]};
- const budget=Math.round(Math.max(0,monthlyBudget)*100);
- if(budget<=0)return {success:false,reason:"Informe um valor disponível para quitar dívidas."};
- let interest=0,paid=0;const schedule=[];
- for(let month=1;month<=360;month++){
-  const active=rows.filter(x=>x.balance>0);
-  if(!active.length)return {success:true,months:month-1,interest:interest/100,paid:paid/100,schedule,payoffs:rows.filter(x=>x.payoffMonth).map(x=>({title:x.title,month:x.payoffMonth}))};
-  let interestThisMonth=0;const interestById=new Map();
-  for(const x of active){const charge=Math.round(x.balance*x.rate);x.balance+=charge;interest+=charge;interestThisMonth+=charge;interestById.set(x.id,charge);}
-  let remaining=budget;
-  const minimumTotal=active.reduce((sum,x)=>sum+Math.min(x.balance,x.minimum),0);
-  if(minimumTotal>budget)return {success:false,reason:"O valor disponível não cobre as parcelas mínimas das dívidas negociáveis. Negocie os pagamentos mínimos antes de simular."};
-  const monthRows=active.map(x=>({id:x.id,title:x.title,interest:0,payment:0,closing:0}));
-  const detailById=new Map(monthRows.map(x=>[x.id,x]));
-  for(const x of active){const charge=interestById.get(x.id)||0;const d=detailById.get(x.id);d.interest=charge/100;const amount=Math.min(x.balance,x.minimum);x.balance-=amount;remaining-=amount;paid+=amount;d.payment+=amount/100;}
-  const sorted=rows.filter(x=>x.balance>0).sort((a,b)=>a.priority-b.priority||(method==="avalanche"?(b.rate-a.rate||a.balance-b.balance):(a.balance-b.balance||b.rate-a.rate)));
-  for(const x of sorted){if(remaining<=0)break;const amount=Math.min(remaining,x.balance);x.balance-=amount;remaining-=amount;paid+=amount;detailById.get(x.id).payment+=amount/100;}
-  for(const x of rows){const d=detailById.get(x.id);if(!d)continue;d.closing=x.balance/100;if(x.balance<=0&&!x.payoffMonth)x.payoffMonth=month;}
-  const monthPaid=monthRows.reduce((sum,x)=>sum+Math.round(x.payment*100),0);
-  schedule.push({month,interest:interestThisMonth/100,payment:monthPaid/100,balance:rows.reduce((sum,x)=>sum+x.balance,0)/100,details:monthRows});
-  if(rows.every(x=>x.balance<=0))return {success:true,months:month,interest:interest/100,paid:paid/100,schedule,payoffs:rows.filter(x=>x.payoffMonth).map(x=>({title:x.title,month:x.payoffMonth}))};
-  if(budget<=interestThisMonth)return {success:false,reason:"Com este orçamento, os juros podem impedir a quitação. Considere negociar taxas menores.",schedule};
- }
- return {success:false,reason:"Não foi possível projetar a quitação em até 30 anos. Reveja juros e orçamento.",schedule};
-}
 function debtStrategyComparison(debts,budget){
  const modeled=debts.filter(x=>x.type!=="flexible"&&Number(x.balance)>0);
  const unknown=modeled.some(x=>!Number(x.interest));
@@ -424,8 +311,7 @@ function editInstallment(id){
  root.querySelector(".modal-backdrop").onclick=e=>{if(e.target.classList.contains("modal-backdrop"))root.innerHTML="";};
  root.querySelector("#editInstallmentForm").onsubmit=e=>{
   e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),amount=parseMoney(f.amount);
-  const targets=f.scope==="future"?group.filter(x=>x.part>=current.part):[current];
-  targets.forEach(item=>{item.amount=amount;item.category=f.category||"Outros";const offset=(Number(item.part)||1)-(Number(current.part)||1);item.date=f.scope==="future"?addMonths(f.date,offset):f.date;});
+  applyInstallmentEdit(group,current,f.scope,amount,f.date,f.category);
   root.innerHTML="";save();
  };
 }
@@ -482,23 +368,12 @@ function render(){
    const projectedBalance=incomeTotal-expenseTotal;
    const maxFlow=Math.max(incomeTotal,expenseTotal,1);
    $("#cashflowSummary").innerHTML='<div class="cashflow-metrics"><div class="cashflow-metric positive"><small>Entradas recebidas</small><strong>'+money(incomeTotal)+'</strong></div><div class="cashflow-metric"><small>Despesas pagas</small><strong>'+money(paidExpenses)+'</strong></div><div class="cashflow-metric warning"><small>Despesas previstas</small><strong>'+money(pendingExpenses)+'</strong></div></div><div class="cashflow-balance-grid"><div><small>Saldo considerando pagamentos realizados</small><strong class="'+(availableBalance<0?"negative":"")+'">'+money(availableBalance)+'</strong></div><div><small>Saldo projetado após todas as despesas</small><strong class="'+(projectedBalance<0?"negative":"")+'">'+money(projectedBalance)+'</strong></div></div><div class="cashflow-bars"><div><span>Entradas</span><div class="cashflow-track"><i class="in" style="width:'+(incomeTotal/maxFlow*100)+'%"></i></div><b>'+money(incomeTotal)+'</b></div><div><span>Despesas</span><div class="cashflow-track"><i class="out" style="width:'+(expenseTotal/maxFlow*100)+'%"></i></div><b>'+money(expenseTotal)+'</b></div></div>';
-   const movements=[...incomes.map(x=>({date:x.date,title:x.title,amount:Number(x.amount)||0,income:true,paid:true})),...expenses.map(x=>({date:x.date,title:x.title,amount:Number(x.amount)||0,income:false,paid:!!x.paid}))].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
-   let running=0;
-   $("#cashflowTimeline").innerHTML=movements.length?'<h3>Movimentações do mês</h3>'+movements.map(x=>{running+=x.income?x.amount:(x.paid?-x.amount:0);return '<div class="cashflow-movement"><div class="cashflow-movement-icon '+(x.income?"in":x.paid?"paid":"pending")+'">'+(x.income?"＋":x.paid?"−":"◷")+'</div><div class="cashflow-movement-info"><strong>'+esc(x.title)+'</strong><small>'+fmt(x.date)+' · '+(x.income?"Recebido":x.paid?"Pago":"Previsto")+'</small></div><div class="cashflow-movement-values"><b class="'+(x.income?"positive-text":x.paid?"":"pending-text")+'">'+(x.income?"+ ":"− ")+money(x.amount)+'</b><small>Saldo realizado: '+money(running)+'</small></div></div>';}).join(""):'<div class="empty">Ainda não há movimentações neste mês.</div>';
+   const movements=cashflowMovements(incomes,expenses);
+   $("#cashflowTimeline").innerHTML=movements.length?'<h3>Movimentações do mês</h3>'+movements.map(x=>'<div class="cashflow-movement"><div class="cashflow-movement-icon '+(x.income?"in":x.paid?"paid":"pending")+'">'+(x.income?"＋":x.paid?"−":"◷")+'</div><div class="cashflow-movement-info"><strong>'+esc(x.title)+'</strong><small>'+fmt(x.date)+' · '+(x.income?"Recebido":x.paid?"Pago":"Previsto")+'</small></div><div class="cashflow-movement-values"><b class="'+(x.income?"positive-text":x.paid?"":"pending-text")+'">'+(x.income?"+ ":"− ")+money(x.amount)+'</b><small>Saldo realizado: '+money(x.running)+'</small></div></div>').join(""):'<div class="empty">Ainda não há movimentações neste mês.</div>';
    const forecastRoot=$("#upcomingForecast");
    if(forecastRoot){
-    const baseDate=selected+"-01";
-    const forecastRows=Array.from({length:6},(_,index)=>{
-     const monthKey=addMonths(baseDate,index).slice(0,7);
-     const futureIncome=db.incomes.filter(x=>String(x.date||"").startsWith(monthKey)).reduce((sum,x)=>sum+(Number(x.amount)||0),0);
-     const futureBills=db.bills.filter(x=>String(x.date||"").startsWith(monthKey)&&!x.paid);
-     const debtPayments=debtPaymentExpensesForMonth(monthKey);
-     const billExpense=futureBills.reduce((sum,x)=>sum+(Number(x.amount)||0),0);
-     const debtExpense=debtPayments.reduce((sum,x)=>sum+(Number(x.amount)||0),0);
-     const futureExpense=billExpense+debtExpense;
-     return {month:monthKey,income:futureIncome,expense:futureExpense,billExpense,debtExpense,balance:futureIncome-futureExpense,count:futureBills.length+debtPayments.length,debtCount:debtPayments.length};
-    });
-    forecastRoot.innerHTML=forecastRows.map(row=>{
+    const forecast=forecastRows(db,selected);
+    forecastRoot.innerHTML=forecast.map(row=>{
      const label=new Date(row.month+"-01T12:00:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
      return '<article class="forecast-month"><div class="forecast-month-head"><strong>'+label+'</strong><b class="'+(row.balance<0?"negative":"")+'">'+(row.balance>=0?"+ ":"− ")+money(Math.abs(row.balance))+'</b></div><div class="forecast-month-values"><span>Receitas cadastradas <b>'+money(row.income)+'</b></span><span>Contas pendentes <b>'+money(row.billExpense)+'</b></span><span>Pagamentos de dívidas <b>'+money(row.debtExpense)+'</b></span></div><small class="muted">'+row.count+' saída(s) considerada(s), incluindo '+row.debtCount+' pagamento(s) de dívida já registrado(s)</small></article>';
     }).join("")+'<p class="forecast-disclaimer">Resultado previsto = receitas cadastradas menos contas pendentes e pagamentos de dívidas registrados para cada mês. Não inclui saldo bancário inicial, gastos ainda não registrados ou dívidas sem pagamento cadastrado.</p>';

@@ -6,7 +6,6 @@ let client=null;
 const main=document.querySelector("#mainContent");
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function fmtDate(v){try{const d=new Date(v);return Number.isNaN(d.getTime())?"—":d.toLocaleDateString("pt-BR");}catch{return "—";}}
-function roleLabel(r){return r==="admin"?"Administrador":r==="viewer"?"Somente leitura":"Editor";}
 function note(text,error){const el=document.querySelector("#familyNotice");if(el){el.textContent=text;el.className="auth-message"+(error?" error":"");el.style.display="block";}}
 function ready(){if(!client){if(!window.supabase)throw new Error("A conexão ainda está carregando. Atualize a página.");client=window.supabase.createClient(URL,KEY);}return client;}
 async function show(){

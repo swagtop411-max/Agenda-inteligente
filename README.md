@@ -12,6 +12,8 @@ Esta é uma versão inicial funcional para testes individuais. Ela não é um ap
 - Cadastro de contas e compras parceladas, gerando parcelas mensais automaticamente.
 - Cadastro de cartões com limite, fechamento e vencimento, com as parcelas agrupadas em faturas conforme o dia de fechamento (fatura atual, próxima fatura e demais faturas, com itens e totais).
 - Marcação de parcelas como pagas.
+- Edição de compromissos, receitas e cartões no lugar, sem excluir e recriar (o registro mantém o id; a edição é sincronizada como atualização). Ao editar um cartão, o dia de fechamento e o vencimento podem mudar e as faturas são recalculadas automaticamente a partir dos novos dias.
+- Busca e filtros nas listas: agenda (busca por nome, valendo para compromissos e contas do mês), financeiro (busca por nome, categoria e status pago/pendente) e cartões (busca por nome).
 - Exclusão de compromissos, grupos de parcelas e cartões.
 - Backup dos dados em arquivo JSON e restauração de backup.
 - Instalação como PWA quando publicada em HTTPS, manifesto com ícones vetoriais e suporte básico offline.

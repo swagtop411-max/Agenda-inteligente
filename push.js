@@ -1,7 +1,7 @@
 /* Agenda Inteligente — ativação de notificações push no Android */
 (function(){
 "use strict";
-const VAPID_PUBLIC_KEY="BEYx2FlU1M6iZsvwv8mTdTzu8-S8PHF9_5khSRyZCIk22wVcwReoi-R6vHmAqU9lOHnSRlpeIFiy74Ck9pWQxMc";
+const VAPID_PUBLIC_KEY="BKXQwoiRhzauvqpozr6khCbE4Ya_qykA4FTmFfHwGvGzSj-Znd9za3tK-VcLycScJK_sJvonwxW00akAfE868vM";
 const toBytes=value=>{const pad="=".repeat((4-value.length%4)%4);const raw=atob((value+pad).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(raw,c=>c.charCodeAt(0));};
 function panel(){
  const notice=document.querySelector("#mainContent .notice-center");

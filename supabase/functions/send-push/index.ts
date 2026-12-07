@@ -1,5 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import webpush from "npm:web-push";
+// web-push é um módulo CommonJS sem export default; o empacotador do deploy
+// via Management API rejeita `import webpush from ...`, então use o namespace.
+import * as webpush from "npm:web-push";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 // Chave service_role: usada SOMENTE para o acesso ao banco dentro da função.

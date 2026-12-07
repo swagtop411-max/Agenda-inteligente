@@ -184,6 +184,40 @@ test("applyInstallmentEdit altera só a parcela ou ela e as próximas", () => {
   assert.equal(g[2].category, "Outros");
 });
 
+test("applyInstallmentEdit pode trocar o cartão das parcelas", () => {
+  const group = () => ([
+    {id: "p1", part: 1, count: 2, amount: 50, date: "2026-12-10", category: "Outros", cardId: "c1"},
+    {id: "p2", part: 2, count: 2, amount: 50, date: "2027-01-10", category: "Outros", cardId: "c1"},
+  ]);
+  let g = group();
+  const changed = applyInstallmentEdit(g, g[0], "future", 60, "2026-12-15", "Compras", "c2");
+  assert.equal(changed.length, 2);
+  assert.equal(g[0].cardId, "c2");
+  assert.equal(g[1].cardId, "c2");
+  assert.equal(g[1].date, "2027-01-15");
+  // Sem cardId, o vínculo não muda.
+  g = group();
+  applyInstallmentEdit(g, g[0], "one", 70, "2026-12-15", "Compras");
+  assert.equal(g[0].cardId, "c1");
+  assert.equal(g[0].amount, 70);
+  // "" desvincula a parcela do cartão.
+  applyInstallmentEdit(g, g[1], "one", 50, "2027-01-15", "Compras", "");
+  assert.equal(g[1].cardId, "");
+});
+
+test("addMonths e addDays rejeitam entrada inválida sem lançar", () => {
+  // Resolução do merge (#14 S-C5 vence): addMonths inválido devolve "" (e não
+  // o próprio texto), igual ao addDays — o teste S-C5 já em main afirma "".
+  assert.equal(addMonths("não-data", 1), "");
+  assert.equal(addMonths("", 1), "");
+  assert.equal(addMonths("2026/12/01", 1), "");
+  assert.equal(addMonths("2026-13-40", 1), "");
+  assert.equal(addDays("não-data", 7), "");
+  assert.equal(addDays("", 7), "");
+  assert.equal(addDays("2026/12/01", 7), "");
+  assert.equal(addDays("2026-13-40", 1), "");
+});
+
 test("debtPaymentExpenses evita duplicar o pagamento no fluxo de caixa", () => {
   const debts = [{title: "Empréstimo", payments: [
     {id: "a", amount: 200, date: "2026-12-10", includeInFinance: true},
@@ -262,7 +296,11 @@ test("parseIncomeTitle e incomeTitle fazem ida e volta", () => {
   assert.deepEqual(parseIncomeTitle("Salário · dia 05 · Empresa X"), {kind: "salary_05", detail: "Empresa X"});
   assert.deepEqual(parseIncomeTitle("Salário · dia 20"), {kind: "salary_20", detail: ""});
   assert.deepEqual(parseIncomeTitle("Outros recebimentos · Freela"), {kind: "other", detail: "Freela"});
-  assert.deepEqual(parseIncomeTitle("Título qualquer"), {kind: "other", detail: "Título qualquer"});
+  // Título antigo sem prefixo conhecido: tipo "legacy", volta exatamente igual.
+  assert.deepEqual(parseIncomeTitle("Título qualquer"), {kind: "legacy", detail: "Título qualquer"});
+  assert.deepEqual(parseIncomeTitle("Salário"), {kind: "legacy", detail: "Salário"});
+  assert.equal(incomeTitle("legacy", "Salário"), "Salário");
+  assert.equal(incomeTitle("legacy", "Título qualquer"), "Título qualquer");
   assert.equal(incomeTitle("salary_20", ""), "Salário · dia 20");
   assert.equal(incomeTitle("other", "Freela"), "Outros recebimentos · Freela");
   assert.equal(incomeTitle("salary_05", "Empresa X"), "Salário · dia 05 · Empresa X");
@@ -273,6 +311,7 @@ test("fieldValuesFor devolve os valores iniciais de edição por tipo", () => {
   assert.deepEqual(fieldValuesFor("event", {title: "Reunião", date: "2026-12-10", time: "09:00"}), {title: "Reunião", date: "2026-12-10", time: "09:00"});
   assert.deepEqual(fieldValuesFor("card", {title: "Nubank", limit: 5000, closing: 10, due: 20}), {title: "Nubank", limit: 5000, closing: 10, due: 20});
   assert.deepEqual(fieldValuesFor("income", {title: "Salário · dia 05 · Empresa", amount: 3000, date: "2026-12-05"}), {incomeKind: "salary_05", title: "Empresa", amount: 3000, date: "2026-12-05"});
+  assert.deepEqual(fieldValuesFor("income", {title: "Salário", amount: 1500, date: "2026-12-05"}), {incomeKind: "legacy", title: "Salário", amount: 1500, date: "2026-12-05"});
   assert.deepEqual(fieldValuesFor("bill", {}), {});
 });
 

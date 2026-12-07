@@ -24,9 +24,27 @@ class StubElement {
     this.dataset = {};
     this.children = [];
     this.classList = {toggle() {}, add() {}, remove() {}, contains() { return false; }};
+    this._queryCache = new Map();
+    this._moneyInput = null;
+    // Formulários expõem `elements` por nome, como no DOM.
+    this.elements = new Proxy({}, {get: (target, name) => {
+      if (!(name in target)) target[name] = new StubElement();
+      return target[name];
+    }});
   }
-  querySelector() { return new StubElement(); }
-  querySelectorAll() { return []; }
+  // Como no DOM, o mesmo seletor devolve o mesmo elemento.
+  querySelector(sel) {
+    if (!this._queryCache.has(sel)) this._queryCache.set(sel, new StubElement());
+    return this._queryCache.get(sel);
+  }
+  querySelectorAll(sel) {
+    // bindMoneyInputs precisa de ao menos um [data-money] para ser exercitado.
+    if (sel === "[data-money]") {
+      if (!this._moneyInput) this._moneyInput = new StubElement();
+      return [this._moneyInput];
+    }
+    return [];
+  }
   addEventListener() {}
   removeEventListener() {}
   appendChild() {}
@@ -135,4 +153,28 @@ test("as funções puras funcionam no contexto do navegador simulado", () => {
     [{id: "1", title: "Remoto", updatedAt: "2026-12-07T10:00:00.000Z"}],
   );
   assert.equal(merged[0].title, "Local");
+});
+
+/* M23 (regressão do bug #1, PR #13): os botões do Financeiro precisam
+   ganhar um onclick ao renderizar — sem ele, "+ Receita", "+ Despesa" e
+   "+ Definir limite" são botões mortos. E openForm("bill") precisa deixar
+   o formulário com onsubmit, o que só acontece se bindMoneyInputs rodar
+   sem erro sobre os [data-money] do formulário.
+   Nota: app.js usa $("#addIncome") (querySelector), por isso as chaves são
+   "q:#addIncome" etc., e não "id:addIncome".
+   Limite honesto: isto não é um teste unitário puro — app.js não pode ser
+   require()d (toca document/localStorage no topo e não exporta nada). O
+   harness vm é o mais próximo viável. */
+test("a tela Financeiro liga os botões e o formulário abre com submit", () => {
+  const {ctx, elements} = loadApp();
+  vm.runInContext('setView("finance")', ctx);
+  assert.equal(typeof elements.get("q:#addIncome").onclick, "function", "+ Receita sem onclick");
+  assert.equal(typeof elements.get("q:#addBill").onclick, "function", "+ Despesa sem onclick");
+  assert.equal(typeof elements.get("q:#addBudget").onclick, "function", "+ Definir limite sem onclick");
+  vm.runInContext('openForm("bill")', ctx);
+  const modal = elements.get("q:#modalRoot");
+  // bindMoneyInputs foi exercitado: o stub devolve um [data-money].
+  assert.equal(modal.querySelectorAll("[data-money]").length, 1);
+  const form = modal.querySelector("#recordForm");
+  assert.equal(typeof form.onsubmit, "function", "o formulário de conta não ganhou onsubmit");
 });

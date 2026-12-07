@@ -55,7 +55,9 @@ function pickCurrentInvoice(invoices,today){
  return invoices.find(inv=>inv.due>=today||inv.pendingTotal>0)||invoices[invoices.length-1];
 }
 /* Receitas guardam o tipo no próprio título ("Salário · dia 05 · detalhe").
-   Na edição, o tipo e a identificação são recuperados do título. */
+   Na edição, o tipo e a identificação são recuperados do título. Títulos
+   antigos sem prefixo conhecido ficam com o tipo "legacy" e voltam
+   exatamente como estavam — sem ganhar o prefixo "Outros recebimentos". */
 function parseIncomeTitle(title){
  const t=String(title||"");
  const prefixes={salary_05:"Salário · dia 05",salary_20:"Salário · dia 20",other:"Outros recebimentos"};
@@ -64,12 +66,13 @@ function parseIncomeTitle(title){
   if(t===prefix)return {kind,detail:""};
   if(t.startsWith(prefix+" · "))return {kind,detail:t.slice(prefix.length+3)};
  }
- return {kind:"other",detail:t};
+ return {kind:"legacy",detail:t};
 }
 function incomeTitle(kind,detail){
+ const d=String(detail||"").trim();
+ if(kind==="legacy")return d;
  const labels={salary_05:"Salário · dia 05",salary_20:"Salário · dia 20",other:"Outros recebimentos"};
  const prefix=labels[kind]||"Outros recebimentos";
- const d=String(detail||"").trim();
  return d?prefix+" · "+d:prefix;
 }
 /* Valores iniciais do formulário de edição, por tipo. */
@@ -92,14 +95,18 @@ function splitInstallments(totalCents,count){
  const base=Math.floor(totalCents/count),remainder=totalCents-base*count;
  return Array.from({length:count},(_,i)=>base+(i<remainder?1:0));
 }
-/* Edição de parcela: altera o valor, a categoria e a data da parcela escolhida
-   ou dela e das próximas, mantendo o intervalo mensal. Altera os itens do
-   grupo no lugar e devolve os itens alterados. */
-function applyInstallmentEdit(group,current,scope,amount,date,category){
- const targets=scope==="future"?group.filter(x=>x.part>=current.part):[current];
+/* Edição de parcela: altera o valor, a categoria, a data e o cartão da
+   parcela escolhida ou dela e das próximas, mantendo o intervalo mensal.
+   cardId é opcional: quando informado (inclusive "" para desvincular), é
+   aplicado às parcelas alteradas. Altera os itens do grupo no lugar e
+   devolve os itens alterados. */
+function applyInstallmentEdit(group,current,scope,amount,date,category,cardId){
+ const currentPart=Number(current.part)||1;
+ const targets=scope==="future"?group.filter(x=>(Number(x.part)||1)>=currentPart):[current];
  targets.forEach(item=>{
   item.amount=amount;item.category=category||"Outros";
-  const offset=(Number(item.part)||1)-(Number(current.part)||1);
+  if(cardId!==undefined)item.cardId=cardId;
+  const offset=(Number(item.part)||1)-currentPart;
   item.date=scope==="future"?addMonths(date,offset):date;
  });
  return targets;

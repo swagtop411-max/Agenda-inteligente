@@ -80,7 +80,16 @@ O esquema inicial do banco está em `supabase/schema.sql`. Ele cria tabelas para
 - As políticas permitem operações somente para o usuário autenticado dono dos registros.
 - Nenhuma chave secreta ou dado pessoal de backup é armazenado neste repositório.
 
-**Estado:** esquema executado e verificado no projeto Supabase: as sete tabelas existem e RLS está ativado em todas. O front-end agora inclui tela de conta, cadastro/login por e-mail, recuperação de senha, opção de OAuth Google (depende da configuração do provedor no Supabase) e sincronização inicial/por alterações com o banco. A primeira sincronização combina registros locais e remotos por ID e mantém o backup local. Exclusões offline ainda não são propagadas automaticamente; mantenha backups e use a sincronização manual para buscar registros de outros dispositivos.
+**Estado:** esquema executado e verificado no projeto Supabase: as sete tabelas existem e RLS está ativado em todas. O front-end agora inclui tela de conta, cadastro/login por e-mail, recuperação de senha, opção de OAuth Google (depende da configuração do provedor no Supabase) e sincronização inicial/por alterações com o banco. A primeira sincronização combina registros locais e remotos por ID e mantém o backup local. Exclusões feitas em um aparelho são propagadas aos outros como lápides; mantenha backups e use a sincronização manual para buscar registros de outros dispositivos.
+
+## Sincronização entre aparelhos
+
+- Cada registro tem `updated_at`. A primeira sincronização combina registros locais e remotos por ID; exclusões são registradas como lápides em `sync_deletions` e propagadas aos outros aparelhos (inclusive offline).
+- **Regra de conflito:** quando o mesmo registro muda nos dois lados desde a última sincronização, vence a versão com `updated_at` mais recente (empate: vence a versão da nuvem). A versão descartada fica registrada no aparelho em "Backup e segurança → Conflitos de sincronização" e pode ser recuperada de um backup JSON anterior. Não há mesclagem por campo: os campos de um mesmo registro são interdependentes (ex.: valor e "pago" de uma parcela), e mesclar campo a campo poderia deixar o registro inconsistente.
+- **Relógio do aparelho:** o servidor é a autoridade do carimbo de tempo (`supabase/sync_conflict_fix.sql`): na inserção e na atualização o `updated_at` passa a ser o horário do servidor, sempre crescente por registro. Assim, um aparelho com o relógio errado não faz uma edição antiga parecer mais nova. Depois de cada sincronização, o aparelho adota os carimbos do servidor.
+- **Orçamentos:** o valor local só vence quando foi alterado desde a última sincronização e é mais novo que o remoto; se só a nuvem mudou, a nuvem vence. O banco impede duplicatas de orçamento da família para o mesmo mês e categoria (índice único em `family_id, month, category`).
+- **Retenção de lápides:** exclusões são lembradas por 90 dias. A cada sincronização bem-sucedida, lápides com mais de 90 dias são removidas do aparelho e do banco. Um aparelho que ficar mais de 90 dias sem sincronizar pode ver um registro excluído reaparecer — nesse caso o aplicativo avisa após a sincronização. Sincronize cada aparelho pelo menos uma vez a cada 90 dias.
+- **Estado:** `supabase/sync_safety.sql` foi executado e verificado no projeto (colunas `updated_at`, gatilhos e tabela `sync_deletions` presentes). `supabase/sync_conflict_fix.sql` também foi aplicado e verificado (carimbo do servidor e índice único de orçamentos da família).
 
 
 ## Notificações push (preparação)

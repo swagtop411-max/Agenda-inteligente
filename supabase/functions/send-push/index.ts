@@ -22,6 +22,30 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8" },
   });
 
+// Paginação das leituras: o cliente Supabase JS devolve no máximo 1000
+// linhas por consulta quando não há .range() — com mais inscrições ou
+// registros que isso, parte dos avisos seria silenciosamente perdida.
+// build(from, to) deve devolver uma consulta nova a cada página.
+const PAGE_SIZE = 500;
+async function fetchAllPages(
+  build: (from: number, to: number) => any,
+): Promise<any[]> {
+  const rows: any[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await build(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return rows;
+}
+
+// Envio em lotes pequenos em paralelo: enviar um a um, em sequência, não
+// cabe no timeout de 60 s do cron quando há muitos destinatários.
+const SEND_BATCH_SIZE = 5;
+
 if (!supabaseUrl || !serviceRoleKey || !cronSecret || !vapidPublicKey || !vapidPrivateKey) {
   console.error("Configuração incompleta: confira os secrets da Edge Function.");
 }
@@ -70,12 +94,25 @@ function daysBetween(date: string, today: string) {
 Deno.serve(async (req) => {
   // Verificação de status usada pelo aplicativo para avisar se o envio já
   // foi configurado. Não exige autenticação e não expõe nenhum segredo:
-  // responde apenas se a configuração está completa ou não.
+  // responde apenas se a configuração está completa ou não, mais a
+  // impressão digital SHA-256 da chave pública VAPID do servidor, para o
+  // aplicativo comparar com a chave embutida nele e avisar se divergirem.
   if (req.method === "GET") {
+    let vapidFingerprint: string | null = null;
+    if (vapidPublicKey) {
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(vapidPublicKey),
+      );
+      vapidFingerprint = [...new Uint8Array(digest)]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
     return json({
       configured: Boolean(
         supabaseUrl && serviceRoleKey && cronSecret && vapidPublicKey && vapidPrivateKey,
       ),
+      vapid_public_key_fingerprint: vapidFingerprint,
     });
   }
 
@@ -103,11 +140,12 @@ Deno.serve(async (req) => {
     const today = `${now.year}-${now.month}-${now.day}`;
     const currentMinutes = Number(now.hour) * 60 + Number(now.minute);
 
-    const { data: subscriptions, error: subscriptionsError } = await db
-      .from("push_subscriptions")
-      .select("user_id, endpoint, subscription");
-
-    if (subscriptionsError) throw subscriptionsError;
+    const subscriptions = await fetchAllPages((from, to) =>
+      db
+        .from("push_subscriptions")
+        .select("user_id, endpoint, subscription")
+        .range(from, to)
+    );
 
     if (!subscriptions?.length) {
       return json({ sent: 0, skipped: 0, evaluated: 0, message: "Nenhuma inscrição push cadastrada." });
@@ -116,12 +154,13 @@ Deno.serve(async (req) => {
     const userIds = [...new Set(subscriptions.map((item) => item.user_id))];
 
     // Include family-owned records when any subscribed device belongs to that family.
-    const { data: memberships, error: membershipsError } = await db
-      .from("family_members")
-      .select("user_id, family_id")
-      .in("user_id", userIds);
-
-    if (membershipsError) throw membershipsError;
+    const memberships = await fetchAllPages((from, to) =>
+      db
+        .from("family_members")
+        .select("user_id, family_id")
+        .in("user_id", userIds)
+        .range(from, to)
+    );
 
     const familyMembersById = new Map<string, string[]>();
     for (const member of memberships ?? []) {
@@ -132,46 +171,47 @@ Deno.serve(async (req) => {
 
     const familyIds = [...familyMembersById.keys()];
 
-    const ownQueries = await Promise.all([
-      db.from("bills").select("id, user_id, family_id, title, date, amount, paid").in("user_id", userIds).eq("paid", false),
-      db.from("events").select("id, user_id, family_id, title, date, time").in("user_id", userIds),
-    ]);
-
     let ownBills: Array<Record<string, any>> = [];
     let ownEvents: Array<Record<string, any>> = [];
-    let familyColumnsAvailable = !ownQueries[0].error && !ownQueries[1].error;
+    let familyColumnsAvailable = true;
 
-    if (familyColumnsAvailable) {
-      ownBills = ownQueries[0].data ?? [];
-      ownEvents = ownQueries[1].data ?? [];
-    } else if (
-      [ownQueries[0].error?.code, ownQueries[1].error?.code].some((code) => code === "42703")
-    ) {
-      // Backward-compatible while the family_sharing.sql migration is not yet applied.
-      const legacyQueries = await Promise.all([
-        db.from("bills").select("id, user_id, title, date, amount, paid").in("user_id", userIds).eq("paid", false),
-        db.from("events").select("id, user_id, title, date, time").in("user_id", userIds),
+    try {
+      [ownBills, ownEvents] = await Promise.all([
+        fetchAllPages((from, to) =>
+          db.from("bills").select("id, user_id, family_id, title, date, amount, paid").in("user_id", userIds).eq("paid", false).range(from, to)
+        ),
+        fetchAllPages((from, to) =>
+          db.from("events").select("id, user_id, family_id, title, date, time").in("user_id", userIds).range(from, to)
+        ),
       ]);
-      if (legacyQueries[0].error) throw legacyQueries[0].error;
-      if (legacyQueries[1].error) throw legacyQueries[1].error;
-      ownBills = legacyQueries[0].data ?? [];
-      ownEvents = legacyQueries[1].data ?? [];
-    } else {
-      if (ownQueries[0].error) throw ownQueries[0].error;
-      if (ownQueries[1].error) throw ownQueries[1].error;
+    } catch (err) {
+      if ((err as { code?: string })?.code === "42703") {
+        // Backward-compatible while the family_sharing.sql migration is not yet applied.
+        familyColumnsAvailable = false;
+        [ownBills, ownEvents] = await Promise.all([
+          fetchAllPages((from, to) =>
+            db.from("bills").select("id, user_id, title, date, amount, paid").in("user_id", userIds).eq("paid", false).range(from, to)
+          ),
+          fetchAllPages((from, to) =>
+            db.from("events").select("id, user_id, title, date, time").in("user_id", userIds).range(from, to)
+          ),
+        ]);
+      } else {
+        throw err;
+      }
     }
 
     let familyBills: Array<Record<string, any>> = [];
     let familyEvents: Array<Record<string, any>> = [];
     if (familyColumnsAvailable && familyIds.length) {
-      const familyQueries = await Promise.all([
-        db.from("bills").select("id, user_id, family_id, title, date, amount, paid").in("family_id", familyIds).eq("paid", false),
-        db.from("events").select("id, user_id, family_id, title, date, time").in("family_id", familyIds),
+      [familyBills, familyEvents] = await Promise.all([
+        fetchAllPages((from, to) =>
+          db.from("bills").select("id, user_id, family_id, title, date, amount, paid").in("family_id", familyIds).eq("paid", false).range(from, to)
+        ),
+        fetchAllPages((from, to) =>
+          db.from("events").select("id, user_id, family_id, title, date, time").in("family_id", familyIds).range(from, to)
+        ),
       ]);
-      if (familyQueries[0].error) throw familyQueries[0].error;
-      if (familyQueries[1].error) throw familyQueries[1].error;
-      familyBills = familyQueries[0].data ?? [];
-      familyEvents = familyQueries[1].data ?? [];
     }
 
     const bills = [...new Map([...ownBills, ...familyBills].map((row) => [row.id, row])).values()];
@@ -286,33 +326,46 @@ Deno.serve(async (req) => {
       const targets = subscriptions.filter((item) => item.user_id === job.user_id);
       let delivered = false;
 
-      for (const target of targets) {
-        try {
-          await webpush.sendNotification(
-            target.subscription,
-            JSON.stringify({
-              title: job.title,
-              body: job.body,
-              url: "./",
-              tag: job.record_key + "-" + job.reminder_key,
-            }),
-          );
-          delivered = true;
-          sent++;
-        } catch (error) {
-          const status = Number((error as { statusCode?: number }).statusCode || 0);
+      // Envio em lotes de 5 em paralelo (o envio sequencial não cabia no
+      // timeout do cron com muitos destinatários). A URL "./" é resolvida
+      // pelo service worker contra o escopo do app (…/Agenda-inteligente/).
+      for (let i = 0; i < targets.length; i += SEND_BATCH_SIZE) {
+        const batch = targets.slice(i, i + SEND_BATCH_SIZE);
+        const outcomes = await Promise.all(batch.map(async (target) => {
+          try {
+            await webpush.sendNotification(
+              target.subscription,
+              JSON.stringify({
+                title: job.title,
+                body: job.body,
+                url: "./",
+                tag: job.record_key + "-" + job.reminder_key,
+              }),
+            );
+            return { target, ok: true as const };
+          } catch (error) {
+            return { target, ok: false as const, error };
+          }
+        }));
+        for (const outcome of outcomes) {
+          if (outcome.ok) {
+            delivered = true;
+            sent++;
+            continue;
+          }
+          const status = Number((outcome.error as { statusCode?: number }).statusCode || 0);
 
           if (status === 404 || status === 410) {
             const { error: deleteError } = await db
               .from("push_subscriptions")
               .delete()
-              .eq("user_id", target.user_id)
-              .eq("endpoint", target.endpoint);
+              .eq("user_id", outcome.target.user_id)
+              .eq("endpoint", outcome.target.endpoint);
 
             if (deleteError) console.error("Erro ao remover inscrição expirada:", deleteError);
           }
 
-          console.error("Falha ao enviar push:", status, error);
+          console.error("Falha ao enviar push:", status, outcome.error);
         }
       }
 

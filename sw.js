@@ -1,11 +1,11 @@
-const CACHE="agenda-inteligente-v70-5";
-const FILES=["./","./index.html","./styles.css","./finance-core.js","./sync-core.js","./app.js","./cloud.js","./family.js","./push.js","./manifest.webmanifest","./icon.svg","./icon-maskable.svg","./sw.js"];
+const CACHE="agenda-inteligente-v70-6";
+const FILES=["./","./index.html","./styles.css","./finance-core.js","./sync-core.js","./app.js","./cloud.js","./family.js","./push.js","./manifest.webmanifest","./icon.svg","./icon-maskable.svg","./icon-192.png","./icon-512.png","./icon-maskable-512.png","./sw.js"];
 self.addEventListener("install",event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
 self.addEventListener("push",event=>{
   let data={title:"Agenda Inteligente",body:"Você tem um novo aviso.",url:"./"};
   try{if(event.data)data={...data,...event.data.json()};}catch(_){if(event.data)data.body=event.data.text();}
-  event.waitUntil(self.registration.showNotification(data.title,{body:data.body,icon:"./icon.svg",badge:"./icon.svg",tag:data.tag||"agenda-inteligente",data:{url:data.url||"./"},renotify:false}));
+  event.waitUntil(self.registration.showNotification(data.title,{body:data.body,icon:"./icon-192.png",badge:"./icon-192.png",tag:data.tag||"agenda-inteligente",data:{url:data.url||"./"},renotify:false}));
 });
 self.addEventListener("notificationclick",event=>{
   event.notification.close();

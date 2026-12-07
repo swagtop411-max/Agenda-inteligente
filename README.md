@@ -20,7 +20,7 @@ Aplicativo funcional com conta, sincronização em nuvem, família compartilhada
 - Família compartilhada com papéis (Dono, Editor, Somente leitura), família ativa e privacidade por registro ("Somente eu").
 - Notificações push de contas a vencer e compromissos próximos (ver "Notificações push" abaixo).
 - Backup dos dados em arquivo JSON e restauração de backup.
-- Instalação como PWA quando publicada em HTTPS, manifesto com ícones vetoriais e suporte offline (o service worker guarda os arquivos do aplicativo em cache).
+- Instalação como PWA quando publicada em HTTPS, manifesto com ícones PNG 192×192 e 512×512 (mais versão maskable 512×512) e suporte offline (o service worker guarda os arquivos do aplicativo em cache).
 
 ## Armazenamento e privacidade
 
@@ -54,7 +54,7 @@ Não cadastre senhas bancárias, números completos de cartões, documentos pess
 - O registro de compras parceladas cria parcelas mensais a partir do primeiro vencimento informado.
 - O limite disponível é uma estimativa simples baseada nas parcelas não pagas cadastradas, não uma integração com o banco ou emissor do cartão.
 - Os testes automatizados em `tests/` cobrem a lógica financeira, a sincronização e as regras de família sem banco de dados; as regras que dependem do Supabase (RPCs e RLS) só podem ser validadas no projeto (ver "Desenvolvimento").
-- Os ícones do PWA são apenas SVG; ainda faltam os PNG 192×192 e 512×512 recomendados para o prompt de instalação no Android.
+- Os ícones do PWA incluem PNG 192×192 e 512×512 (gerados a partir dos SVG originais com cairosvg) e uma versão maskable 512×512, além dos SVG.
 
 ## Publicar com GitHub Pages
 
@@ -64,7 +64,7 @@ Não cadastre senhas bancárias, números completos de cartões, documentos pess
 4. Clique em **Save** e aguarde a publicação.
 5. O endereço esperado é `https://swagtop411-max.github.io/Agenda-inteligente/`.
 
-No Android, abra o endereço no Chrome e use o botão **Instalar** do aplicativo ou o menu do navegador para **Instalar app** / **Adicionar à tela inicial** (a opção pode variar conforme o aparelho). O projeto inclui ícones SVG escaláveis, inclusive uma versão maskable. A instalação como PWA ainda não foi validada em aparelhos reais.
+No Android, abra o endereço no Chrome e use o botão **Instalar** do aplicativo ou o menu do navegador para **Instalar app** / **Adicionar à tela inicial** (a opção pode variar conforme o aparelho). O projeto inclui ícones PNG 192×192 e 512×512 (além dos SVG escaláveis, inclusive uma versão maskable). A instalação como PWA ainda não foi validada em aparelhos reais.
 
 ## Próximas etapas de desenvolvimento
 

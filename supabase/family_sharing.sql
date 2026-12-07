@@ -1,3 +1,13 @@
+-- GUARDA DE VERSÃO (H8): este arquivo contém definições antigas de
+-- guard_family_record_owner, guard_family_tombstone_owner,
+-- get_my_family_sharing_context (2 colunas) e attach_existing_family_data
+-- (associa também registros privados), substituídas por
+-- supabase/family_complete.sql (§5, §6 e §7) e reafirmadas em
+-- supabase/family_sweep_h8_canonical_functions.sql.
+-- NUNCA execute este arquivo novamente depois de family_complete.sql: ele
+-- restauraria as definições antigas. Para instalação nova, execute na ordem
+-- family.sql → family_sharing.sql → family_complete.sql → arquivos de
+-- correção da varredura (H8, H10, H9, H11, H21, H24).
 -- Agenda Inteligente: compartilhamento familiar seguro.
 -- Migração aditiva: preserva IDs e user_id; não duplica nem apaga registros.
 -- Execute no Supabase SQL Editor somente após publicar a versão atualizada do app.

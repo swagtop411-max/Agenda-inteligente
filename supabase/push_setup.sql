@@ -29,6 +29,14 @@ create extension if not exists pg_net;
 create extension if not exists supabase_vault with schema vault;
 
 -- Cria o segredo do cron no Vault, ou atualiza o valor se ele já existir.
+-- ROTAÇÃO (H12): o literal 'COLE_AQUI_UM_SEGREDO_ALEATORIO_PARA_O_CRON' abaixo
+-- é público — este repositório é público. Nunca execute o script com o literal:
+-- substitua-o em tempo de execução por um segredo gerado (openssl rand -hex 32)
+-- e use exatamente o mesmo valor como secret APP_CRON_SECRET da Edge Function
+-- send-push. Se o script já foi executado alguma vez com o literal, o segredo
+-- no Vault está comprometido: gere um novo valor, atualize o Vault e o secret
+-- da função (o bloco abaixo atualiza o segredo existente quando executado com
+-- o novo valor — não é preciso apagar o job).
 do $$
 declare
   v_id uuid;

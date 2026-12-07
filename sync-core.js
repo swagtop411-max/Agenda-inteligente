@@ -223,6 +223,39 @@ function purgeOrphanFamilyRows(familyIds,db,baseline,uid,budgetMeta){
 /* Rótulo do papel na família: admin = dono, member = editor,
    viewer = somente leitura. */
 function roleLabel(r){return r==="admin"?"Administrador":r==="viewer"?"Somente leitura":"Editor";}
+/* H2 — escolha da família ativa. Com várias famílias de mesmo nome ("Mavi")
+   não dá para adivinhar pela contagem: a regra é a escolha salva em primeiro
+   lugar; sem escolha salva, a única família com compartilhamento ativado
+   vence (mesmo havendo outras sem compartilhar); sem nenhuma com
+   compartilhar, uma única família vale; sem escolha possível, o usuário
+   escolhe na tela Família e os registros novos ficam pessoais. O aviso
+   explica o motivo em vez de deixar o registro pessoal em silêncio.
+   contexts: [{family_id, sharing_enabled, member_role}]. */
+function resolveActiveFamily(contexts, storedFamilyId){
+ const list=Array.isArray(contexts)?contexts.filter(c=>c&&c.family_id):[];
+ const sharing=list.filter(c=>c.sharing_enabled);
+ const stored=storedFamilyId?list.find(c=>c.family_id===storedFamilyId):null;
+ if(stored){
+  if(stored.sharing_enabled)return {active:stored,warning:""};
+  if(sharing.length===1)return {active:sharing[0],warning:"fallback"};
+  return {active:stored,warning:"stored-not-sharing"};
+ }
+ if(sharing.length===1)return {active:sharing[0],warning:""};
+ if(list.length===1)return {active:list[0],warning:list[0].sharing_enabled?"":"none-sharing"};
+ if(list.length===0)return {active:null,warning:""};
+ if(sharing.length>1)return {active:null,warning:"multiple-sharing"};
+ return {active:null,warning:"none-sharing"};
+}
+function familyWarningText(code, familyName){
+ const name=familyName?' "'+familyName+'"':"";
+ switch(code){
+  case "fallback":return "A família ativa anterior não tinha o compartilhamento ativado. A família"+name+" passou a ser a ativa porque é a única com compartilhamento ativado.";
+  case "stored-not-sharing":return "A família ativa"+name+" está com o compartilhamento desativado. Ative o compartilhamento na tela Família ou escolha outra família ativa — os novos registros ficarão só para você.";
+  case "multiple-sharing":return "Você participa de mais de uma família com compartilhamento ativado. Escolha a família ativa na tela Família — os novos registros ficarão só para você até lá.";
+  case "none-sharing":return "Nenhuma família com compartilhamento ativado. Ative o compartilhamento na tela Família — os novos registros ficarão só para você até lá.";
+  default:return "";
+ }
+}
 /* Exportação para os testes em Node. No navegador (script clássico) `module`
    não existe e este bloco não faz nada; as funções já são globais. */
-if(typeof module!=="undefined"&&module.exports){module.exports={recordSignature,stamp,brl,summarizeRecord,mergeVersioned,detectConflicts,recordConflictsInto,budgetKey,budgetStamp,setBudgetStamp,mergeBudgets,applyTombstones,remoteToLocal,localToRemote,purgeOrphanFamilyRows,roleLabel};}
+if(typeof module!=="undefined"&&module.exports){module.exports={recordSignature,stamp,brl,summarizeRecord,mergeVersioned,detectConflicts,recordConflictsInto,budgetKey,budgetStamp,setBudgetStamp,mergeBudgets,applyTombstones,remoteToLocal,localToRemote,purgeOrphanFamilyRows,roleLabel,resolveActiveFamily,familyWarningText};}

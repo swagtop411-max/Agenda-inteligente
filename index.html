@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="escuro">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#102a43">
+  <meta name="theme-color" content="#0a0a0c">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -13,13 +13,14 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20261201-48">
+  <script>try{var __t=localStorage.getItem("agendaInteligente_theme");if(__t==="marinho"||__t==="escuro"){document.documentElement.dataset.theme=__t;}}catch(__e){}</script>
+  <link rel="stylesheet" href="styles.css?v=20261207-2">
   <title>Agenda Inteligente</title>
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark">AI</span><div><strong>Agenda Inteligente</strong><small>Organização simples, vida mais leve</small></div></div>
-    <div class="topbar-actions"><span class="today-label" id="todayLabel"></span><button class="menu-toggle install-app-button" id="installAppButton" type="button" aria-label="Instalar Agenda Inteligente">＋ Instalar</button><button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="mainNavigation"><span class="menu-toggle-icon">☰</span><span>Menu</span></button></div>
+    <div class="topbar-actions"><span class="today-label" id="todayLabel"></span><button class="menu-toggle" id="themeToggle" type="button" aria-label="Trocar tema">◐ Escuro</button><button class="menu-toggle install-app-button" id="installAppButton" type="button" aria-label="Instalar Agenda Inteligente">＋ Instalar</button><button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="mainNavigation"><span class="menu-toggle-icon">☰</span><span>Menu</span></button></div>
   </header>
   <div class="app-shell">
     <aside class="sidebar">
@@ -81,6 +82,29 @@
       navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).then(function(registration){return registration.update();}).catch(function(error){console.warn("Não foi possível atualizar o modo instalável/offline:",error);});
     });
   }
+})();
+</script>
+<script>
+(function(){
+  "use strict";
+  var KEY="agendaInteligente_theme";
+  var META={escuro:"#0a0a0c",marinho:"#0d2b4a"};
+  var LABEL={escuro:"◐ Escuro",marinho:"◐ Marinho"};
+  var btn=document.getElementById("themeToggle");
+  function apply(t){
+    document.documentElement.dataset.theme=t;
+    var m=document.querySelector('meta[name="theme-color"]');
+    if(m){m.setAttribute("content",META[t]);}
+    if(btn){btn.textContent=LABEL[t];}
+  }
+  var saved=null;
+  try{saved=localStorage.getItem(KEY);}catch(e){}
+  apply(saved==="marinho"||saved==="escuro"?saved:"escuro");
+  if(btn){btn.addEventListener("click",function(){
+    var next=document.documentElement.dataset.theme==="marinho"?"escuro":"marinho";
+    try{localStorage.setItem(KEY,next);}catch(e){}
+    apply(next);
+  });}
 })();
 </script>
 </body>

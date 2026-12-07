@@ -5,7 +5,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {roleLabel, localToRemote} = require("../sync-core.js");
+const {roleLabel, localToRemote, resolveActiveFamily, familyWarningText} = require("../sync-core.js");
 const {isViewerBlocked, recordIsShared} = require("../finance-core.js");
 
 test("roleLabel traduz os papéis do banco", () => {
@@ -69,4 +69,40 @@ test("editor compartilha com a família ativa; sem família ativa, fica pessoal"
   // S-C1: sem família ativa, family_id null explícito (não omitido).
   assert.equal(personal.events[0].family_id, null);
   assert.equal(personal.events[0].is_private, false);
+});
+
+test("H2: escolha da família ativa com duas famílias de mesmo nome", () => {
+  const maviA = {family_id: "a1", sharing_enabled: true, member_role: "admin"};
+  const maviB = {family_id: "b2", sharing_enabled: false, member_role: "admin"};
+  // Sem escolha salva, a única com compartilhamento ativado vence.
+  assert.deepEqual(resolveActiveFamily([maviA, maviB], null), {active: maviA, warning: ""});
+  assert.deepEqual(resolveActiveFamily([maviB, maviA], null), {active: maviA, warning: ""});
+  // A escolha salva vale, mesmo sem compartilhamento — mas com aviso.
+  const maviC = {family_id: "c3", sharing_enabled: true, member_role: "member"};
+  assert.deepEqual(resolveActiveFamily([maviA, maviC, maviB], "b2"), {active: maviB, warning: "stored-not-sharing"});
+  // Escolha salva sem compartilhamento + uma única outra com: fallback.
+  assert.deepEqual(resolveActiveFamily([maviA, maviB], "b2"), {active: maviA, warning: "fallback"});
+  // Duas com compartilhamento e nenhuma escolha salva: o usuário escolhe.
+  assert.deepEqual(resolveActiveFamily([maviA, maviC], null), {active: null, warning: "multiple-sharing"});
+  // Nenhuma com compartilhamento: nada ativo, com aviso.
+  assert.deepEqual(resolveActiveFamily([maviB, {family_id: "d4", sharing_enabled: false}], null), {active: null, warning: "none-sharing"});
+  // Uma só família sem compartilhar continua ativa (papel conhecido), com aviso.
+  assert.deepEqual(resolveActiveFamily([maviB], null), {active: maviB, warning: "none-sharing"});
+  // Uma só família com compartilhar: ativa, sem aviso.
+  assert.deepEqual(resolveActiveFamily([maviA], null), {active: maviA, warning: ""});
+  // Escolha salva de família que não existe mais é ignorada.
+  assert.deepEqual(resolveActiveFamily([maviA, maviB], "inexistente"), {active: maviA, warning: ""});
+  // Sem famílias: nada ativo, sem aviso.
+  assert.deepEqual(resolveActiveFamily([], null), {active: null, warning: ""});
+});
+
+test("H2: textos de aviso da família ativa", () => {
+  for (const code of ["fallback", "stored-not-sharing", "multiple-sharing", "none-sharing"]) {
+    assert.ok(familyWarningText(code, "Mavi").length > 0);
+    assert.ok(familyWarningText(code, null).length > 0);
+  }
+  assert.match(familyWarningText("fallback", "Mavi"), /Mavi/);
+  assert.match(familyWarningText("stored-not-sharing", "Mavi"), /Mavi/);
+  assert.equal(familyWarningText("", "Mavi"), "");
+  assert.equal(familyWarningText("desconhecido", "Mavi"), "");
 });

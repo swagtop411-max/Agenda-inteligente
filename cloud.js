@@ -330,6 +330,7 @@ async function syncNow(showUI){
  if(!session||syncBusy)return false;
  if(!navigator.onLine){syncState="offline";lastMessage="Sem internet. Seus registros continuam salvos neste aparelho e serão sincronizados quando a conexão voltar.";if(showUI)refreshVisibleStatus();return false;}
  syncBusy=true;syncState="syncing";if(showUI)refreshVisibleStatus();
+ let familyWarning="";
  try{
   client=clientReady();
   activeFamilyId=null;familySharingAvailable=false;familyRole="";
@@ -341,15 +342,24 @@ async function syncNow(showUI){
   }else if(!["42883","PGRST202"].includes(familyContext.error.code)){
    throw familyContext.error;
   }
-  /* Família ativa: a escolhida na tela Família; com uma só família, ela é a
-     ativa. Sem família ativa, os registros novos ficam só para o usuário e a
-     sincronização continua — não há mais bloqueio por múltiplas famílias. */
+  /* Família ativa (H2): a escolhida na tela Família vale; sem escolha salva,
+     a única família com compartilhamento ativado vence — mesmo havendo duas
+     "Mavi" — e, se a ativa salva não compartilha mais, há fallback para a
+     única que compartilha ou aviso em vez de deixar tudo pessoal em silêncio.
+     A escolha automática é persistida para a tela Família e os próximos syncs. */
   let selectedFamilyId=null;
   try{selectedFamilyId=localStorage.getItem(activeFamilyKey())||null;}catch{}
-  const selected=familyContexts.find(c=>c.family_id===selectedFamilyId);
-  const single=familyContexts.length===1?familyContexts[0]:null;
-  const active=selected||single||null;
-  if(active){familyRole=active.member_role||"";if(active.sharing_enabled){activeFamilyId=active.family_id;familySharingAvailable=true;}}
+  const resolution=resolveActiveFamily(familyContexts,selectedFamilyId);
+  const active=resolution.active;
+  if(active){
+   familyRole=active.member_role||"";
+   if(active.sharing_enabled){activeFamilyId=active.family_id;familySharingAvailable=true;}
+   if(active.family_id!==selectedFamilyId){try{localStorage.setItem(activeFamilyKey(),active.family_id);}catch{}}
+  }
+  if(familyContextOk){
+   if(selectedFamilyId&&!familyContexts.some(c=>c.family_id===selectedFamilyId)){try{localStorage.removeItem(activeFamilyKey());}catch{}}
+   familyWarning=familyWarningText(resolution.warning,"");
+  }
   writeFamilyAccess({activeFamilyId,role:familyRole,sharingEnabled:!!active?.sharing_enabled,updatedAt:new Date().toISOString()});
   if(familyContextOk){
    /* Remove do aparelho (e da base de comparação, para não gerar exclusões)
@@ -408,11 +418,12 @@ async function syncNow(showUI){
   const syncFailures=[...fetchFailures,...pushFailures];
   if(syncFailures.length)lastMessage+=" "+syncFailures.length+" falha(s) de sincronização ("+[...new Set(syncFailures.map(f=>f.table))].join(", ")+") — os dados locais foram preservados; tente sincronizar novamente.";
   if(longOffline)lastMessage+=" Este aparelho ficou mais de 90 dias sem sincronizar: confira se nenhum registro excluído reapareceu.";
+  if(familyWarning)lastMessage+=" "+familyWarning;
   return true;
  }catch(err){
   syncState=navigator.onLine?"error":"offline";
   const msg=String(err.message||"");
-  lastMessage=(/sync_deletions|updated_at|column .* does not exist|relation .* does not exist/i.test(msg)?"Proteção de sincronização pendente. Confira se supabase/sync_safety.sql e supabase/sync_conflict_fix.sql foram executados no Supabase. Seus dados locais foram preservados. ":"Falha na sincronização: ")+(msg||"verifique conexão, login e permissões.");
+  lastMessage=(familyWarning?familyWarning+" ":"")+(/sync_deletions|updated_at|column .* does not exist|relation .* does not exist/i.test(msg)?"Proteção de sincronização pendente. Confira se supabase/sync_safety.sql e supabase/sync_conflict_fix.sql foram executados no Supabase. Seus dados locais foram preservados. ":"Falha na sincronização: ")+(msg||"verifique conexão, login e permissões.");
   console.error("Agenda Inteligente sync:",err);scheduleRetry();return false;
  }finally{syncBusy=false;if(activeView==="backup"||(showUI&&activeView==="auth"))refreshVisibleStatus();}
 }

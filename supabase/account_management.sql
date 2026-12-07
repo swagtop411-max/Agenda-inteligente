@@ -1,3 +1,10 @@
+-- GUARDA DE VERSÃO (H8): a definição antiga de reset_my_app_data deste
+-- arquivo (bloqueia se há outros integrantes e deixa a família solo órfã)
+-- foi substituída por supabase/family_complete.sql §14 e reafirmada em
+-- supabase/family_sweep_h8_canonical_functions.sql (e, com lápides, em
+-- supabase/family_sweep_h24_reset_tombstones.sql).
+-- NUNCA execute este arquivo novamente depois de family_complete.sql: ele
+-- restauraria a definição antiga.
 -- Agenda Inteligente: redefinição segura dos dados da conta.
 -- A função não apaga a conta Supabase. Exige autenticação e confirmação no app.
 -- Bloqueia a redefinição se houver outros integrantes em uma família compartilhada.

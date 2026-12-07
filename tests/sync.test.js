@@ -288,6 +288,124 @@ test("localToRemote: registro privado da dívida não leva family_id no pagament
   assert.equal(out.debt_payments[0].is_private, true);
 });
 
+test("mergeBudgets H1: chave com lápide e sem valor remoto some do aparelho", () => {
+  const db = budgetDb({"2026-12": {Alimentação: 500}}, {"2026-12|Alimentação": "2026-12-06T10:00:00.000Z"});
+  const tombstones = [{table_name: "budgets", record_id: "2026-12|Alimentação", deleted_at: "2026-12-07T10:00:00.000Z"}];
+  const conflicts = mergeBudgets({}, {}, {"2026-12": {Alimentação: 500}}, db, tombstones);
+  assert.deepEqual(conflicts, []);
+  assert.deepEqual(db.budgets, {});
+  assert.equal(db.budgetUpdatedAt["2026-12|Alimentação"], undefined);
+});
+
+test("mergeBudgets H1: sem lápide, chave só local é mantida mesmo sem valor remoto", () => {
+  const db = budgetDb({"2026-12": {Alimentação: 500}}, {"2026-12|Alimentação": "2026-12-06T10:00:00.000Z"});
+  mergeBudgets({}, {}, {"2026-12": {Alimentação: 500}}, db, []);
+  assert.equal(db.budgets["2026-12"].Alimentação, 500);
+});
+
+test("mergeBudgets H1: chave com lápide não ressuscita do valor remoto", () => {
+  const db = budgetDb({});
+  const tombstones = [{table_name: "budgets", record_id: "2026-12|Alimentação", deleted_at: "2026-12-07T10:00:00.000Z"}];
+  mergeBudgets(
+    {"2026-12": {Alimentação: 500}}, {"2026-12|Alimentação": {updatedAt: "2026-12-07T10:00:00.000Z"}},
+    {"2026-12": {Alimentação: 500}}, db, tombstones,
+  );
+  assert.deepEqual(db.budgets, {});
+});
+
+test("applyTombstones H1: remove o orçamento e o carimbo pela lápide", () => {
+  const db = {events: [], cards: [], bills: [], incomes: [], debts: [], budgets: {"2026-12": {Alimentação: 500, Transporte: 200}}, budgetUpdatedAt: {"2026-12|Alimentação": "2026-12-06T10:00:00.000Z", "2026-12|Transporte": "2026-12-06T10:00:00.000Z"}};
+  applyTombstones([{table_name: "budgets", record_id: "2026-12|Alimentação", deleted_at: "2026-12-07T10:00:00.000Z"}], db);
+  assert.deepEqual(db.budgets, {"2026-12": {Transporte: 200}});
+  assert.equal(db.budgetUpdatedAt["2026-12|Alimentação"], undefined);
+  assert.equal(db.budgetUpdatedAt["2026-12|Transporte"], "2026-12-06T10:00:00.000Z");
+});
+
+test("localToRemote H4: registro existente sem família não ganha a família ativa (member)", () => {
+  const db = {
+    events: [{id: "e1", title: "Antigo", date: "2026-12-10", time: "", updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}],
+    cards: [], bills: [], incomes: [], budgets: {},
+    debts: [],
+  };
+  const remote = {events: [{id: "e1", user_id: "u1", family_id: null}]};
+  const out = localToRemote(db, remote, "fam-ativa", "u1", "member");
+  assert.equal(out.events[0].family_id, undefined);
+  // Registro novo (sem linha remota) recebe a família ativa.
+  const db2 = {
+    events: [{id: "e2", title: "Novo", date: "2026-12-10", time: "", updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}],
+    cards: [], bills: [], incomes: [], budgets: {},
+    debts: [],
+  };
+  assert.equal(localToRemote(db2, {}, "fam-ativa", "u1", "member").events[0].family_id, "fam-ativa");
+  // Admin pode vincular um registro existente à família ativa.
+  assert.equal(localToRemote(db, remote, "fam-ativa", "u1", "admin").events[0].family_id, "fam-ativa");
+  // Registro existente mantém a família remota dele, não a ativa.
+  const remoteFam = {events: [{id: "e1", user_id: "u1", family_id: "fam-outra"}]};
+  assert.equal(localToRemote(db, remoteFam, "fam-ativa", "u1", "member").events[0].family_id, "fam-outra");
+});
+
+test("localToRemote H4: pagamento herda a família calculada da dívida, não a ativa", () => {
+  const debt = {id: "d1", title: "Dívida", type: "negotiable", balance: 800, initialBalance: 800, minimum: 100, interest: 0, date: "2026-12-20", risk: "medium", updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1", payments: [{id: "p1", amount: 100, date: "2026-12-05", note: "", includeInFinance: true, updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}]};
+  const db = {events: [], cards: [], bills: [], incomes: [], budgets: {}, debts: [debt]};
+  // Dívida existente sem família: nem ela nem o pagamento ganham a família ativa.
+  const remote = {debts: [{id: "d1", user_id: "u1", family_id: null}]};
+  const out = localToRemote(db, remote, "fam-ativa", "u1", "member");
+  assert.equal(out.debts[0].family_id, undefined);
+  assert.equal(out.debt_payments[0].family_id, undefined);
+  // Dívida nova: ela e o pagamento recebem a família ativa juntos.
+  const out2 = localToRemote(db, {}, "fam-ativa", "u1", "member");
+  assert.equal(out2.debts[0].family_id, "fam-ativa");
+  assert.equal(out2.debt_payments[0].family_id, "fam-ativa");
+});
+
+test("localToRemote H25: orçamento não sequestra a linha de outra família", () => {
+  const db = {events: [], cards: [], bills: [], incomes: [], budgets: {"2026-12": {Alimentação: 500}}, debts: []};
+  const remote = {budgets: [
+    {id: "bg-outra", user_id: "outro", family_id: "fam-outra", month: "2026-12-01", category: "Alimentação", amount: 100},
+    {id: "bg-privado", user_id: "u1", family_id: null, month: "2026-12-01", category: "Alimentação", amount: 300},
+  ]};
+  const out = localToRemote(db, remote, "fam-ativa", "u1", "member");
+  assert.equal(out.budgets[0].id, "bg-privado");
+  assert.equal(out.budgets[0].family_id, undefined);
+  // Sem família ativa, nunca reutiliza o id de uma linha de família.
+  const out2 = localToRemote(db, remote, null, "u1", "member");
+  assert.equal(out2.budgets[0].id, "bg-privado");
+  assert.equal(out2.budgets[0].family_id, undefined);
+  // Com linha da família ativa, ela é a escolhida.
+  const remote2 = {budgets: [
+    {id: "bg-outra", user_id: "outro", family_id: "fam-outra", month: "2026-12-01", category: "Alimentação", amount: 100},
+    {id: "bg-ativa", user_id: "u1", family_id: "fam-ativa", month: "2026-12-01", category: "Alimentação", amount: 400},
+  ]};
+  const out3 = localToRemote(db, remote2, "fam-ativa", "u1", "member");
+  assert.equal(out3.budgets[0].id, "bg-ativa");
+  assert.equal(out3.budgets[0].family_id, "fam-ativa");
+});
+
+test("purgeOrphanFamilyRows H25: descarta orçamento de família que saiu, pelo meta", () => {
+  const db = {
+    events: [], cards: [], bills: [], incomes: [], debts: [],
+    budgets: {"2026-12": {Alimentação: 500, Transporte: 200, Saúde: 100}},
+    budgetUpdatedAt: {"2026-12|Alimentação": "2026-12-06T10:00:00.000Z", "2026-12|Transporte": "2026-12-06T10:00:00.000Z", "2026-12|Saúde": "2026-12-06T10:00:00.000Z"},
+  };
+  const baseline = {events: [], budgets: clone(db.budgets)};
+  const meta = {
+    "2026-12|Alimentação": {id: "bg1", familyId: "fam-antiga", userId: "outro"},
+    "2026-12|Transporte": {id: "bg2", familyId: "fam-atual", userId: "outro"},
+    "2026-12|Saúde": {id: "bg3", familyId: "fam-antiga", userId: "u1"},
+  };
+  const changed = purgeOrphanFamilyRows(["fam-atual"], db, baseline, "u1", meta);
+  assert.equal(changed, true);
+  // Só o orçamento alheio da família antiga some; o da família atual e o
+  // próprio (mesmo com família antiga) ficam.
+  assert.deepEqual(db.budgets, {"2026-12": {Transporte: 200, Saúde: 100}});
+  assert.equal(db.budgetUpdatedAt["2026-12|Alimentação"], undefined);
+  assert.deepEqual(baseline.budgets, {"2026-12": {Transporte: 200, Saúde: 100}});
+  // Sem meta, nada muda.
+  const db2 = {events: [], cards: [], bills: [], incomes: [], debts: [], budgets: {"2026-12": {Alimentação: 500}}, budgetUpdatedAt: {}};
+  assert.equal(purgeOrphanFamilyRows(["fam-atual"], db2, null, "u1"), false);
+  assert.equal(db2.budgets["2026-12"].Alimentação, 500);
+});
+
 test("purgeOrphanFamilyRows remove só o compartilhado de famílias que saíram", () => {
   const db = {
     events: [

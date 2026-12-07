@@ -83,9 +83,13 @@ function budgetStamp(db,month,category){
 }
 /* Mesclagem de orçamentos: o valor local só vence quando mudou desde a última
    sincronização e é mais novo que o remoto. Conteúdo igual adota o carimbo do
-   servidor. Conflitos seguem a mesma regra dos demais registros. */
-function mergeBudgets(cloudBudgets,cloudMeta,baselineBudgets,db){
+   servidor. Conflitos seguem a mesma regra dos demais registros.
+   Lápides (5º argumento, opcional): uma chave com lápide foi excluída — se a
+   nuvem não a tem mais, a cópia local some; se a nuvem ainda a tem (exclusão
+   barrada pelo RLS), ela não ressuscita no aparelho. */
+function mergeBudgets(cloudBudgets,cloudMeta,baselineBudgets,db,tombstones){
  const base=baselineBudgets||{};
+ const dead=new Set((tombstones||[]).filter(x=>x.table_name==="budgets").map(x=>"budgets|"+x.record_id));
  const keys=new Set();
  Object.entries(db.budgets||{}).forEach(([m,cats])=>Object.keys(cats||{}).forEach(k=>keys.add(m+"|"+k)));
  Object.entries(cloudBudgets||{}).forEach(([m,cats])=>Object.keys(cats||{}).forEach(k=>keys.add(m+"|"+k)));
@@ -94,8 +98,19 @@ function mergeBudgets(cloudBudgets,cloudMeta,baselineBudgets,db){
   const [month,category]=key.split("|");
   const localAmt=db.budgets?.[month]?.[category];
   const remoteAmt=cloudBudgets?.[month]?.[category];
-  if(remoteAmt===undefined)return;
+  if(remoteAmt===undefined){
+   /* Sem valor remoto: chave só local é mantida — salvo quando há lápide, ou
+      seja, a exclusão já foi registrada e a cópia local precisa sumir. */
+   if(dead.has("budgets|"+key)){
+    if(db.budgets?.[month]){delete db.budgets[month][category];if(!Object.keys(db.budgets[month]).length)delete db.budgets[month];}
+    if(db.budgetUpdatedAt)delete db.budgetUpdatedAt[key];
+   }
+   return;
+  }
   if(localAmt===undefined){
+   /* Chave só na nuvem é adotada — salvo quando há lápide: a exclusão de
+      outro aparelho (ou deste) não pode ressuscitar o orçamento. */
+   if(dead.has("budgets|"+key))return;
    (db.budgets[month]||(db.budgets[month]={}))[category]=remoteAmt;
    setBudgetStamp(db,month,category,cloudMeta?.[key]?.updatedAt||null);
    return;
@@ -123,6 +138,13 @@ function applyTombstones(rows,db){
  const dead=new Map(rows.map(x=>[x.table_name+"|"+x.record_id,x.deleted_at]));
  ["events","cards","bills","incomes"].forEach(t=>{db[t]=db[t].filter(x=>!dead.has(t+"|"+String(x.id)));});
  db.debts=db.debts.filter(d=>!dead.has("debts|"+String(d.id))).map(d=>({...d,payments:(d.payments||[]).filter(p=>!dead.has("debt_payments|"+String(p.id)))}));
+ /* Orçamentos: a lápide guarda "mês|categoria" no record_id. */
+ dead.forEach((v,k)=>{
+  if(!k.startsWith("budgets|"))return;
+  const key=k.slice("budgets|".length),[month,category]=key.split("|");
+  if(db.budgets&&db.budgets[month]){delete db.budgets[month][category];if(!Object.keys(db.budgets[month]).length)delete db.budgets[month];}
+  if(db.budgetUpdatedAt)delete db.budgetUpdatedAt[key];
+ });
 }
 function remoteToLocal(rows,familyIdForBudgets,userId){
  const by=Object.fromEntries(["events","cards","bills","incomes","budgets","debts","debt_payments"].map(t=>[t,rows[t]||[]]));
@@ -135,30 +157,34 @@ function localToRemote(db,remote={},familyId=null,userId,familyRole){
  const viewer=familyRole==="viewer";
  const owner=(table,id)=>((remote[table]||[]).find(row=>String(row.id)===String(id))||{});
  /* O registro local manda: privacidade, família e dono já conhecidos.
-    Registro privado nunca recebe family_id. Pagamento de dívida herda da dívida. */
+    Registro privado nunca recebe family_id. Pagamento de dívida herda da dívida.
+    A família ativa só é carimbada num registro NOVO (ainda sem linha remota)
+    ou por um admin: carimbar a família ativa num registro existente mudaria
+    o family_id dele na nuvem e travaria a sincronização de quem não é admin. */
  const rowMeta=(table,id,localRow)=>{
   if(localRow){
-   const fid=localRow.isPrivate?null:(localRow.familyId||familyId||null);
+   const old=owner(table,id),isNew=!old||!old.id,admin=familyRole==="admin";
+   const fid=localRow.isPrivate?null:(localRow.familyId||old.family_id||((isNew||admin)?familyId:null)||null);
    return {user_id:localRow.ownerId||uid,...(fid?{family_id:fid}:{}),...(localRow.isPrivate?{is_private:true}:{})};
   }
-  const old=owner(table,id),fid=old.family_id||familyId||null;
-  return {user_id:old.user_id||uid,...(fid?{family_id:fid}:{})};
+  const old=owner(table,id);
+  return {user_id:old.user_id||uid,...(old.family_id?{family_id:old.family_id}:{})};
  };
  return {
  events:db.events.map(x=>({id:x.id,...rowMeta("events",x.id,x),title:x.title,date:x.date,time:x.time||null,updated_at:x.updatedAt||new Date().toISOString()})),
  cards:db.cards.map(x=>({id:x.id,...rowMeta("cards",x.id,x),title:x.title,limit:Number(x.limit)||0,closing:Number(x.closing)||1,due:Number(x.due)||1,updated_at:x.updatedAt||new Date().toISOString()})),
  bills:db.bills.map(x=>({id:x.id,...rowMeta("bills",x.id,x),group_id:x.groupId||x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,part:Number(x.part)||1,count:Number(x.count)||1,paid:!!x.paid,card_id:(db.cards.some(card=>card.id===x.cardId)?x.cardId:null),kind:x.kind||"bill",category:x.category||"Outros",updated_at:x.updatedAt||new Date().toISOString()})),
  incomes:db.incomes.map(x=>({id:x.id,...rowMeta("incomes",x.id,x),title:x.title,amount:Number(x.amount)||0,date:x.date,updated_at:x.updatedAt||new Date().toISOString()})),
- budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).map(([category,amount])=>{const candidates=(remote.budgets||[]).filter(r=>String(r.month).slice(0,7)===month&&r.category===category),old=candidates.find(r=>r.family_id&&r.family_id===familyId)||candidates.find(r=>r.family_id)||candidates.find(r=>r.user_id===uid);const fid=old?.family_id||(!old&&!viewer?familyId:null);return {...(old?.id?{id:old.id}:{}),user_id:old?.user_id||uid,...(fid?{family_id:fid}:{}),month:month+"-01",category,amount:Number(amount)||0};})),
+ budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).map(([category,amount])=>{const candidates=(remote.budgets||[]).filter(r=>String(r.month).slice(0,7)===month&&r.category===category),old=candidates.find(r=>r.family_id===familyId)||candidates.find(r=>!r.family_id&&r.user_id===uid);const fid=old?.family_id||(!old&&!viewer?familyId:null);return {...(old?.id?{id:old.id}:{}),user_id:old?.user_id||uid,...(fid?{family_id:fid}:{}),month:month+"-01",category,amount:Number(amount)||0};})),
  debts:db.debts.map(x=>({id:x.id,...rowMeta("debts",x.id,x),title:x.title,type:x.type||"mandatory",balance:Number(x.balance)||0,initial_balance:Number(x.initialBalance??x.balance)||0,minimum:Number(x.minimum)||0,interest:Number(x.interest)||0,date:x.date||null,risk:x.risk||"medium",updated_at:x.updatedAt||new Date().toISOString()})),
- debt_payments:db.debts.flatMap(d=>(d.payments||[]).map(p=>{const fid=d.isPrivate?null:(d.familyId||familyId||null);return {id:p.id,user_id:p.ownerId||uid,...(fid?{family_id:fid}:{}),...(d.isPrivate?{is_private:true}:{}),debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()};}))
+ debt_payments:db.debts.flatMap(d=>(d.payments||[]).map(p=>{const fid=d.isPrivate?null:(rowMeta("debts",d.id,d).family_id||null);return {id:p.id,user_id:p.ownerId||uid,...(fid?{family_id:fid}:{}),...(d.isPrivate?{is_private:true}:{}),debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()};}))
  };
 }
 /* Remove do aparelho (e da base de comparação, para não gerar exclusões)
    os registros compartilhados de famílias das quais o usuário não faz mais
    parte e que não são dele. Os registros continuam na nuvem com os demais.
    Altera db e baseline no lugar e devolve se algo mudou; quem chama persiste. */
-function purgeOrphanFamilyRows(familyIds,db,baseline,uid){
+function purgeOrphanFamilyRows(familyIds,db,baseline,uid,budgetMeta){
  const mine=new Set((familyIds||[]).map(String));
  const drop=x=>!!x.familyId&&!mine.has(String(x.familyId))&&x.ownerId&&String(x.ownerId)!==uid;
  let changed=false;
@@ -169,6 +195,23 @@ function purgeOrphanFamilyRows(familyIds,db,baseline,uid){
  });
  if(Array.isArray(db.debts)){const d0=db.debts.length;db.debts=db.debts.filter(x=>!drop(x));if(db.debts.length!==d0)changed=true;}
  if(baseline&&Array.isArray(baseline.debts)){const b0=baseline.debts.length;baseline.debts=baseline.debts.filter(x=>!drop(x));if(baseline.debts.length!==b0)changed=true;}
+ /* Orçamentos: a família de cada chave vem do meta remoto (5º argumento,
+    opcional); sem meta não dá para saber a família da chave e ela é mantida.
+    A chave some do aparelho e da base de comparação, para não gerar exclusões. */
+ if(budgetMeta&&db.budgets&&typeof db.budgets==="object"){
+  Object.entries(db.budgets).forEach(([month,cats])=>{
+   Object.keys(cats||{}).forEach(category=>{
+    const meta=budgetMeta[month+"|"+category];
+    if(meta&&meta.familyId&&!mine.has(String(meta.familyId))&&(!meta.userId||String(meta.userId)!==uid)){
+     delete db.budgets[month][category];changed=true;
+     if(db.budgetUpdatedAt)delete db.budgetUpdatedAt[month+"|"+category];
+     if(baseline&&baseline.budgets&&baseline.budgets[month])delete baseline.budgets[month][category];
+    }
+   });
+   if(db.budgets[month]&&!Object.keys(db.budgets[month]).length)delete db.budgets[month];
+   if(baseline&&baseline.budgets&&baseline.budgets[month]&&!Object.keys(baseline.budgets[month]).length)delete baseline.budgets[month];
+  });
+ }
  return changed;
 }
 /* Rótulo do papel na família: admin = dono, member = editor,

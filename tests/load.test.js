@@ -240,14 +240,15 @@ test("a gaveta abre/fecha e o voltar pede confirmação antes de sair", () => {
   assert.equal(exitRoot2.innerHTML, "");
 });
 
-/* "Sim" precisa sair de verdade (2026-12-07): se a página continuar
-   visível ~600ms depois do "Sim", aparece a tela de adeus pedindo outro
-   voltar — a guarda fica desarmada enquanto ela está na tela, então esse
-   voltar fecha o app em vez de perguntar de novo; "Voltar ao app" fecha
-   a tela e rearma a guarda. Limite honesto: o harness simula o histórico
-   com contadores e a visibilidade com um campo no stub; o fechar real do
-   PWA no Android só se prova no aparelho. */
-test("a tela de adeus aparece se o 'Sim' não fechar o app, e 'Voltar ao app' rearma a guarda", async () => {
+/* "Sim" precisa sair de verdade (2026-12-07): a tela de adeus aparece
+   IMEDIATAMENTE no "Sim" (sem espera de ~600ms — o atraso fazia o app
+   voltar a mostrar o Financeiro e o "Sim" parecer que não fez nada). A
+   guarda fica desarmada enquanto ela está na tela, então o próximo voltar
+   fecha o app em vez de perguntar de novo; "Voltar ao app" fecha a tela
+   e rearma a guarda. Limite honesto: o harness simula o histórico com
+   contadores e a visibilidade com um campo no stub; o fechar real do PWA
+   no Android só se prova no aparelho. */
+test("a tela de adeus aparece na hora do 'Sim', e 'Voltar ao app' rearma a guarda", () => {
   const {ctx, sandbox, elements} = loadApp();
   sandbox.document.visibilityState = "visible";
   const popstate = sandbox._listeners.popstate;
@@ -258,10 +259,10 @@ test("a tela de adeus aparece se o 'Sim' não fechar o app, e 'Voltar ao app' re
   assert.match(exitRoot.innerHTML, /Quer sair do aplicativo\?/);
   exitRoot.querySelector("#exitYes").fire("click");
   assert.equal(sandbox.history._went, -2, "'Sim' não voltou além da guarda no PWA");
-  // A página continuou visível: depois de ~600ms aparece a tela de adeus.
-  await new Promise((resolve) => setTimeout(resolve, 700));
+  // Sem nenhuma espera: a página continuou visível e a tela de adeus já
+  // está na tela, com o texto explicando o próximo voltar.
   assert.match(exitRoot.innerHTML, /Você saiu do aplicativo/);
-  assert.match(exitRoot.innerHTML, /Pressione voltar novamente para fechar o aplicativo/);
+  assert.match(exitRoot.innerHTML, /O aplicativo está fechado\. Para sair da tela, pressione o botão voltar do celular mais uma vez\./);
   assert.match(exitRoot.innerHTML, /Voltar ao app/);
   assert.equal(vm.runInContext("exitGoodbyeOpen", ctx), true);
   // Voltar do sistema com a tela de adeus: não reabre o diálogo.

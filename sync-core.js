@@ -135,14 +135,18 @@ function localToRemote(db,remote={},familyId=null,userId,familyRole){
  const viewer=familyRole==="viewer";
  const owner=(table,id)=>((remote[table]||[]).find(row=>String(row.id)===String(id))||{});
  /* O registro local manda: privacidade, família e dono já conhecidos.
-    Registro privado nunca recebe family_id. Pagamento de dívida herda da dívida. */
+    Registro privado nunca recebe family_id. Pagamento de dívida herda da dívida.
+    S-C1: os dois campos vão SEMPRE explícitos (family_id null quando não há
+    família, is_private false quando não é privado). Omitir o campo deixava o
+    valor antigo no banco ao trocar a privacidade de um registro existente:
+    o check de privacidade falhava e o pushLocal abortava a sincronização. */
  const rowMeta=(table,id,localRow)=>{
   if(localRow){
    const fid=localRow.isPrivate?null:(localRow.familyId||familyId||null);
-   return {user_id:localRow.ownerId||uid,...(fid?{family_id:fid}:{}),...(localRow.isPrivate?{is_private:true}:{})};
+   return {user_id:localRow.ownerId||uid,family_id:fid,is_private:!!localRow.isPrivate};
   }
   const old=owner(table,id),fid=old.family_id||familyId||null;
-  return {user_id:old.user_id||uid,...(fid?{family_id:fid}:{})};
+  return {user_id:old.user_id||uid,family_id:fid,is_private:!!old.is_private};
  };
  return {
  events:db.events.map(x=>({id:x.id,...rowMeta("events",x.id,x),title:x.title,date:x.date,time:x.time||null,updated_at:x.updatedAt||new Date().toISOString()})),
@@ -151,7 +155,7 @@ function localToRemote(db,remote={},familyId=null,userId,familyRole){
  incomes:db.incomes.map(x=>({id:x.id,...rowMeta("incomes",x.id,x),title:x.title,amount:Number(x.amount)||0,date:x.date,updated_at:x.updatedAt||new Date().toISOString()})),
  budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).map(([category,amount])=>{const candidates=(remote.budgets||[]).filter(r=>String(r.month).slice(0,7)===month&&r.category===category),old=candidates.find(r=>r.family_id&&r.family_id===familyId)||candidates.find(r=>r.family_id)||candidates.find(r=>r.user_id===uid);const fid=old?.family_id||(!old&&!viewer?familyId:null);return {...(old?.id?{id:old.id}:{}),user_id:old?.user_id||uid,...(fid?{family_id:fid}:{}),month:month+"-01",category,amount:Number(amount)||0};})),
  debts:db.debts.map(x=>({id:x.id,...rowMeta("debts",x.id,x),title:x.title,type:x.type||"mandatory",balance:Number(x.balance)||0,initial_balance:Number(x.initialBalance??x.balance)||0,minimum:Number(x.minimum)||0,interest:Number(x.interest)||0,date:x.date||null,risk:x.risk||"medium",updated_at:x.updatedAt||new Date().toISOString()})),
- debt_payments:db.debts.flatMap(d=>(d.payments||[]).map(p=>{const fid=d.isPrivate?null:(d.familyId||familyId||null);return {id:p.id,user_id:p.ownerId||uid,...(fid?{family_id:fid}:{}),...(d.isPrivate?{is_private:true}:{}),debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()};}))
+ debt_payments:db.debts.flatMap(d=>(d.payments||[]).map(p=>{const fid=d.isPrivate?null:(d.familyId||familyId||null);return {id:p.id,user_id:p.ownerId||uid,family_id:fid,is_private:!!d.isPrivate,debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()};}))
  };
 }
 /* Remove do aparelho (e da base de comparação, para não gerar exclusões)

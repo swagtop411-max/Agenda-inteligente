@@ -43,7 +43,9 @@ test("registro privado nunca é compartilhado com a família", () => {
     cards: [], bills: [], incomes: [], budgets: {}, debts: [],
   };
   const out = localToRemote(db, {}, "fam1", "u1", "member");
-  assert.equal(out.events[0].family_id, undefined);
+  // S-C1: family_id null explícito (não omitido) para o privado não herdar
+  // um family_id antigo no banco.
+  assert.equal(out.events[0].family_id, null);
   assert.equal(out.events[0].is_private, true);
   // E o somente leitura também só cria registros privados.
   const viewerDb = {
@@ -51,7 +53,8 @@ test("registro privado nunca é compartilhado com a família", () => {
     cards: [], bills: [], incomes: [], budgets: {}, debts: [],
   };
   const viewerOut = localToRemote(viewerDb, {}, "fam1", "u2", "viewer");
-  assert.equal(viewerOut.events[0].family_id, undefined);
+  assert.equal(viewerOut.events[0].family_id, null);
+  assert.equal(viewerOut.events[0].is_private, true);
 });
 
 test("editor compartilha com a família ativa; sem família ativa, fica pessoal", () => {
@@ -61,6 +64,9 @@ test("editor compartilha com a família ativa; sem família ativa, fica pessoal"
   };
   const shared = localToRemote(db, {}, "fam1", "u1", "member");
   assert.equal(shared.events[0].family_id, "fam1");
+  assert.equal(shared.events[0].is_private, false);
   const personal = localToRemote(db, {}, null, "u1", "member");
-  assert.equal(personal.events[0].family_id, undefined);
+  // S-C1: sem família ativa, family_id null explícito (não omitido).
+  assert.equal(personal.events[0].family_id, null);
+  assert.equal(personal.events[0].is_private, false);
 });

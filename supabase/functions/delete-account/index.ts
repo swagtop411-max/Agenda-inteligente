@@ -35,17 +35,29 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  // Não excluir contas que ainda pertençam a uma família: evita apagar dados
-  // compartilhados e o grupo de outro integrante por cascata de chaves estrangeiras.
+  // Exclusão de conta: quem é o único integrante de uma família pode excluir
+  // (a família vazia é removida junto). Quem participa de uma família com
+  // outros integrantes precisa sair dela primeiro, na tela Família.
   const { data: memberships, error: membershipError } = await admin
     .from("family_members")
     .select("family_id")
     .eq("user_id", userData.user.id);
   if (membershipError) return reply({ error: "Não foi possível verificar a participação familiar. Nenhum dado foi apagado." }, 500);
-  if (memberships?.length) {
-    return reply({
-      error: "Esta conta ainda participa de uma família. Antes de excluí-la, é necessário encerrar ou transferir a participação familiar com segurança. Nenhum dado foi apagado.",
-    }, 409);
+  for (const m of memberships ?? []) {
+    const { count, error: countError } = await admin
+      .from("family_members")
+      .select("id", { count: "exact", head: true })
+      .eq("family_id", m.family_id);
+    if (countError) return reply({ error: "Não foi possível verificar a participação familiar. Nenhum dado foi apagado." }, 500);
+    if ((count ?? 0) > 1) {
+      return reply({
+        error: "Esta conta participa de uma família com outros integrantes. Saia da família na tela Família antes de excluir a conta. Nenhum dado foi apagado.",
+      }, 409);
+    }
+  }
+  for (const m of memberships ?? []) {
+    const { error: groupError } = await admin.from("family_groups").delete().eq("id", m.family_id);
+    if (groupError) return reply({ error: "Não foi possível remover a família. Nenhum dado foi apagado." }, 500);
   }
 
   const { error: deleteError } = await admin.auth.admin.deleteUser(userData.user.id);

@@ -152,10 +152,35 @@ function remoteToLocal(rows,familyIdForBudgets,userId){
  const budgets={},budgetMeta={},budgetPriority=new Map();by.budgets.forEach(b=>{if(b.user_id!==userId&&!b.family_id)return;const month=String(b.month).slice(0,7),key=month+"|"+b.category,priority=b.family_id===(familyIdForBudgets||null)&&b.family_id?3:(b.family_id?2:1);if((budgetPriority.get(key)||0)>priority)return;budgetPriority.set(key,priority);(budgets[month]||(budgets[month]={}))[b.category]=Number(b.amount)||0;budgetMeta[key]={id:b.id,updatedAt:b.updated_at||null,familyId:b.family_id||null,userId:b.user_id||null};});
  return {events:by.events.map(x=>({id:x.id,title:x.title,date:x.date,time:x.time||"",updatedAt:x.updated_at||null,familyId:x.family_id||null,ownerId:x.user_id||null,isPrivate:!!x.is_private})),cards:by.cards.map(x=>({id:x.id,title:x.title,limit:Number(x.limit)||0,closing:x.closing,due:x.due,updatedAt:x.updated_at||null,familyId:x.family_id||null,ownerId:x.user_id||null,isPrivate:!!x.is_private})),bills:by.bills.map(x=>({id:x.id,groupId:x.group_id||x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,part:x.part,count:x.count,paid:!!x.paid,cardId:x.card_id||"",kind:x.kind||"bill",category:x.category||"Outros",updatedAt:x.updated_at||null,familyId:x.family_id||null,ownerId:x.user_id||null,isPrivate:!!x.is_private})),incomes:by.incomes.map(x=>({id:x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,updatedAt:x.updated_at||null,familyId:x.family_id||null,ownerId:x.user_id||null,isPrivate:!!x.is_private})),budgets,budgetMeta,debts};
 }
+/* H16 (resto): somente leitura nunca envia registro compartilhado. Um viewer
+   pode ter no aparelho um registro compartilhado que não existe na nuvem
+   (criado antes de virar viewer, ou vindo de um backup): ele não pode subir
+   — o RLS barraria — e não pode ser carimbado na base de comparação como se
+   tivesse subido. Regra: viewer + registro não-privado que carrega família
+   (local, remota, ou que o rowMeta carimbaria com a família ativa por ser
+   novo) não vai para o pacote de envio. Registro privado e registro pessoal
+   sem família continuam normais: o viewer pode sincronizar os seus próprios.
+   remoteRow é a linha remota correspondente (ou null quando não existe). */
+function viewerMustNotUpload(localRow,remoteRow,familyId,familyRole){
+ if(familyRole!=="viewer"||!localRow||localRow.isPrivate)return false;
+ if(localRow.familyId||remoteRow?.family_id)return true;
+ /* Sem família conhecida e sem linha remota: o rowMeta carimbaria a família
+    ativa (registro novo) — seria compartilhado, então também não sobe. Sem
+    família ativa, não há o que carimbar: é um registro pessoal do próprio
+    usuário e sobe normalmente. Com linha remota sem família, também é
+    pessoal e sobe normalmente. */
+ return (!remoteRow||!remoteRow.id)&&!!familyId;
+}
 function localToRemote(db,remote={},familyId=null,userId,familyRole){
  const uid=userId;
  const viewer=familyRole==="viewer";
  const owner=(table,id)=>((remote[table]||[]).find(row=>String(row.id)===String(id))||{});
+ /* H16: fora do pacote de envio ficam os registros que um viewer não pode
+    subir (veja viewerMustNotUpload). Sem isso, um registro compartilhado
+    só-local seria enviado com family_id, barrado pelo RLS e, pior, gravado
+    na base de comparação como se tivesse subido. */
+ const uploadable=(table,x)=>!viewerMustNotUpload(x,owner(table,x.id),familyId,familyRole);
+ const uploadableDebt=d=>!viewerMustNotUpload(d,owner("debts",d.id),familyId,familyRole);
  /* O registro local manda: privacidade, família e dono já conhecidos.
     Registro privado nunca recebe family_id. Pagamento de dívida herda da dívida.
     S-C1: os dois campos vão SEMPRE explícitos (family_id null quando não há
@@ -177,13 +202,13 @@ function localToRemote(db,remote={},familyId=null,userId,familyRole){
 
  };
  return {
- events:db.events.map(x=>({id:x.id,...rowMeta("events",x.id,x),title:x.title,date:x.date,time:x.time||null,updated_at:x.updatedAt||new Date().toISOString()})),
- cards:db.cards.map(x=>({id:x.id,...rowMeta("cards",x.id,x),title:x.title,limit:Number(x.limit)||0,closing:Number(x.closing)||1,due:Number(x.due)||1,updated_at:x.updatedAt||new Date().toISOString()})),
- bills:db.bills.map(x=>({id:x.id,...rowMeta("bills",x.id,x),group_id:x.groupId||x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,part:Number(x.part)||1,count:Number(x.count)||1,paid:!!x.paid,card_id:(db.cards.some(card=>card.id===x.cardId)?x.cardId:null),kind:x.kind||"bill",category:x.category||"Outros",updated_at:x.updatedAt||new Date().toISOString()})),
- incomes:db.incomes.map(x=>({id:x.id,...rowMeta("incomes",x.id,x),title:x.title,amount:Number(x.amount)||0,date:x.date,updated_at:x.updatedAt||new Date().toISOString()})),
- budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).map(([category,amount])=>{const candidates=(remote.budgets||[]).filter(r=>String(r.month).slice(0,7)===month&&r.category===category),old=candidates.find(r=>r.family_id===familyId)||candidates.find(r=>!r.family_id&&r.user_id===uid);const fid=old?.family_id||(!old&&!viewer?familyId:null);return {...(old?.id?{id:old.id}:{}),user_id:old?.user_id||uid,...(fid?{family_id:fid}:{}),month:month+"-01",category,amount:Number(amount)||0};})),
- debts:db.debts.map(x=>({id:x.id,...rowMeta("debts",x.id,x),title:x.title,type:x.type||"mandatory",balance:Number(x.balance)||0,initial_balance:Number(x.initialBalance??x.balance)||0,minimum:Number(x.minimum)||0,interest:Number(x.interest)||0,date:x.date||null,risk:x.risk||"medium",updated_at:x.updatedAt||new Date().toISOString()})),
- debt_payments:db.debts.flatMap(d=>(d.payments||[]).map(p=>{const fid=d.isPrivate?null:(rowMeta("debts",d.id,d).family_id||null);return {id:p.id,user_id:p.ownerId||uid,family_id:fid,is_private:!!d.isPrivate,debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()};}))
+ events:db.events.filter(x=>uploadable("events",x)).map(x=>({id:x.id,...rowMeta("events",x.id,x),title:x.title,date:x.date,time:x.time||null,updated_at:x.updatedAt||new Date().toISOString()})),
+ cards:db.cards.filter(x=>uploadable("cards",x)).map(x=>({id:x.id,...rowMeta("cards",x.id,x),title:x.title,limit:Number(x.limit)||0,closing:Number(x.closing)||1,due:Number(x.due)||1,updated_at:x.updatedAt||new Date().toISOString()})),
+ bills:db.bills.filter(x=>uploadable("bills",x)).map(x=>({id:x.id,...rowMeta("bills",x.id,x),group_id:x.groupId||x.id,title:x.title,amount:Number(x.amount)||0,date:x.date,part:Number(x.part)||1,count:Number(x.count)||1,paid:!!x.paid,card_id:(db.cards.some(card=>card.id===x.cardId)?x.cardId:null),kind:x.kind||"bill",category:x.category||"Outros",updated_at:x.updatedAt||new Date().toISOString()})),
+ incomes:db.incomes.filter(x=>uploadable("incomes",x)).map(x=>({id:x.id,...rowMeta("incomes",x.id,x),title:x.title,amount:Number(x.amount)||0,date:x.date,updated_at:x.updatedAt||new Date().toISOString()})),
+ budgets:Object.entries(db.budgets||{}).flatMap(([month,cats])=>Object.entries(cats||{}).flatMap(([category,amount])=>{const candidates=(remote.budgets||[]).filter(r=>String(r.month).slice(0,7)===month&&r.category===category),old=candidates.find(r=>r.family_id===familyId)||candidates.find(r=>!r.family_id&&r.user_id===uid);if(viewer&&old?.family_id)return [];const fid=old?.family_id||(!old&&!viewer?familyId:null);return [{...(old?.id?{id:old.id}:{}),user_id:old?.user_id||uid,...(fid?{family_id:fid}:{}),month:month+"-01",category,amount:Number(amount)||0}];})),
+ debts:db.debts.filter(uploadableDebt).map(x=>({id:x.id,...rowMeta("debts",x.id,x),title:x.title,type:x.type||"mandatory",balance:Number(x.balance)||0,initial_balance:Number(x.initialBalance??x.balance)||0,minimum:Number(x.minimum)||0,interest:Number(x.interest)||0,date:x.date||null,risk:x.risk||"medium",updated_at:x.updatedAt||new Date().toISOString()})),
+ debt_payments:db.debts.filter(uploadableDebt).flatMap(d=>(d.payments||[]).map(p=>{const fid=d.isPrivate?null:(rowMeta("debts",d.id,d).family_id||null);return {id:p.id,user_id:p.ownerId||uid,family_id:fid,is_private:!!d.isPrivate,debt_id:d.id,amount:Number(p.amount)||0,date:p.date,note:p.note||"",include_in_finance:p.includeInFinance!==false,updated_at:p.updatedAt||new Date().toISOString()};}))
  };
 }
 /* Remove do aparelho (e da base de comparação, para não gerar exclusões)
@@ -258,4 +283,4 @@ function familyWarningText(code, familyName){
 }
 /* Exportação para os testes em Node. No navegador (script clássico) `module`
    não existe e este bloco não faz nada; as funções já são globais. */
-if(typeof module!=="undefined"&&module.exports){module.exports={recordSignature,stamp,brl,summarizeRecord,mergeVersioned,detectConflicts,recordConflictsInto,budgetKey,budgetStamp,setBudgetStamp,mergeBudgets,applyTombstones,remoteToLocal,localToRemote,purgeOrphanFamilyRows,roleLabel,resolveActiveFamily,familyWarningText};}
+if(typeof module!=="undefined"&&module.exports){module.exports={recordSignature,stamp,brl,summarizeRecord,mergeVersioned,detectConflicts,recordConflictsInto,budgetKey,budgetStamp,setBudgetStamp,mergeBudgets,applyTombstones,remoteToLocal,localToRemote,purgeOrphanFamilyRows,roleLabel,resolveActiveFamily,familyWarningText,viewerMustNotUpload};}

@@ -396,6 +396,47 @@ test("localToRemote H4: pagamento herda a família calculada da dívida, não a 
   assert.equal(out2.debt_payments[0].family_id, "fam-ativa");
 });
 
+// H16 (resto): um viewer com um registro compartilhado que só existe no
+// aparelho não pode enviá-lo — o RLS barraria e o registro ficaria gravado
+// na base como se tivesse subido. Privados e pessoais continuam subindo.
+test("localToRemote H16: viewer não envia registro compartilhado só-local", () => {
+  const bill = (id, extra) => ({id, groupId: id, title: id, amount: 100, date: "2026-12-10", part: 1, count: 1, paid: false, cardId: "", kind: "bill", category: "Outros", updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1", ...extra});
+  const db = {
+    events: [], cards: [], incomes: [], budgets: {},
+    bills: [
+      bill("b1", {familyId: "fam1", isPrivate: false}), // compartilhado só-local
+      bill("b2", {isPrivate: true}),                    // privado: sobe
+      bill("b3", {isPrivate: false}),                   // novo sem família: o envio carimbaria a ativa
+    ],
+    debts: [
+      {id: "d1", title: "Dívida da família", type: "negotiable", balance: 500, initialBalance: 500, minimum: 50, interest: 0, date: "2026-12-20", risk: "medium", updatedAt: "2026-12-07T10:00:00.000Z", familyId: "fam1", isPrivate: false, ownerId: "u1", payments: [{id: "p1", amount: 50, date: "2026-12-05", note: "", includeInFinance: true, updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}]},
+      {id: "d2", title: "Dívida só minha", type: "negotiable", balance: 300, initialBalance: 300, minimum: 30, interest: 0, date: "2026-12-20", risk: "medium", updatedAt: "2026-12-07T10:00:00.000Z", isPrivate: true, ownerId: "u1", payments: [{id: "p2", amount: 30, date: "2026-12-05", note: "", includeInFinance: true, updatedAt: "2026-12-07T10:00:00.000Z", ownerId: "u1"}]},
+    ],
+  };
+  const out = localToRemote(db, {}, "fam1", "u1", "viewer");
+  assert.deepEqual(out.bills.map(x => x.id), ["b2"]);
+  assert.equal(out.bills[0].family_id, null);
+  assert.equal(out.bills[0].is_private, true);
+  assert.deepEqual(out.debts.map(x => x.id), ["d2"]);
+  assert.deepEqual(out.debt_payments.map(x => x.id), ["p2"]);
+  assert.equal(out.debt_payments[0].family_id, null);
+  // O mesmo banco como member envia tudo (a família ativa carimba b3).
+  const outMember = localToRemote(db, {}, "fam1", "u1", "member");
+  assert.deepEqual(outMember.bills.map(x => x.id), ["b1", "b2", "b3"]);
+  assert.equal(outMember.bills[2].family_id, "fam1");
+  // Sem família ativa, o registro novo do viewer é pessoal e sobe.
+  const outNoFamily = localToRemote(db, {}, null, "u1", "viewer");
+  assert.ok(outNoFamily.bills.some(x => x.id === "b3" && x.family_id === null));
+});
+
+test("localToRemote H16: viewer não envia orçamento da família, mas envia o pessoal", () => {
+  const db = {events: [], cards: [], bills: [], incomes: [], budgets: {"2026-12": {Alimentação: 500, Transporte: 200}}, debts: []};
+  const remote = {budgets: [{id: "rb1", user_id: "u1", family_id: "fam1", month: "2026-12-01", category: "Alimentação", amount: 400, updated_at: "2026-12-06T10:00:00.000Z"}]};
+  const out = localToRemote(db, remote, "fam1", "u1", "viewer");
+  assert.deepEqual(out.budgets.map(x => x.category), ["Transporte"]);
+  assert.equal(out.budgets[0].family_id, undefined);
+});
+
 test("localToRemote H25: orçamento não sequestra a linha de outra família", () => {
   const db = {events: [], cards: [], bills: [], incomes: [], budgets: {"2026-12": {Alimentação: 500}}, debts: []};
   const remote = {budgets: [

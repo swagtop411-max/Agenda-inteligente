@@ -17,6 +17,13 @@ let agendaSearch="",financeSearch="",financeCategory="Todos",financeStatus="all"
 /* Mês selecionado e aba aberta por tela: também sobrevivem ao render(), que
    roda a cada save. Vazio = mês atual / nenhuma aba aberta (padrão recolhido). */
 let agendaMonth="",financeMonth="",agendaTab="",financeTab="",cardsTab="";
+/* H14: na primeira renderização de cada tela, quando ainda não há aba
+   guardada (H13), a primeira aba abre sozinha — Financeiro: resumo, Agenda:
+   compromissos, Cartões: visão geral — em vez de todas as seções fechadas.
+   Depois da primeira vez, a escolha do usuário vale: se ele fechar a aba,
+   ela continua fechada nas próximas renderizações. As seções de Conta e
+   Família não passam por aqui e continuam recolhidas como antes. */
+const tabDefaulted={agenda:false,finance:false,cards:false};
 const $=s=>document.querySelector(s);
 const money=n=>Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 function bindMoneyInputs(root){root.querySelectorAll("[data-money]").forEach(input=>{input.inputMode="decimal";input.autocomplete="off";input.addEventListener("input",()=>{const start=input.selectionStart,before=input.value;input.value=formatMoneyInput(before,false);try{const delta=input.value.length-before.length;input.setSelectionRange(Math.max(0,(start||0)+delta),Math.max(0,(start||0)+delta));}catch{}});input.addEventListener("blur",()=>{if(input.value)input.value=formatMoneyInput(input.value,true);});});}
@@ -443,14 +450,19 @@ function exportBackup(){
  document.body.appendChild(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
-/* Reabre a aba que estava aberta antes do render() (H13). A aba recolhida
-   continua sendo o padrão na primeira visita — H14 segue pendente de
-   decisão do usuário e não foi alterado. */
+/* Reabre a aba que estava aberta antes do render() (H13). Na primeira
+   visita de cada tela, quando não há aba guardada, a primeira aba abre
+   sozinha (H14); depois, a escolha do usuário vale, inclusive fechar a aba. */
 function restoreTab(group){
- const name=group==="agenda"?agendaTab:group==="finance"?financeTab:cardsTab;
- if(!name)return;
+ let name=group==="agenda"?agendaTab:group==="finance"?financeTab:cardsTab;
  const root=$("#mainContent");if(!root)return;
  const tabAttr="data-"+group+"-tab",panelAttr="data-"+group+"-panel";
+ if(!name&&!tabDefaulted[group]){
+  tabDefaulted[group]=true;
+  const first=root.querySelector("["+tabAttr+"]");
+  if(first){name=first.getAttribute(tabAttr);if(group==="agenda")agendaTab=name;else if(group==="finance")financeTab=name;else cardsTab=name;}
+ }
+ if(!name)return;
  const tab=root.querySelector("["+tabAttr+'="'+name+'"]');
  if(!tab)return;
  root.querySelectorAll("["+tabAttr+"]").forEach(b=>{const active=b===tab;b.classList.toggle("active",active);b.setAttribute("aria-selected",String(active));});

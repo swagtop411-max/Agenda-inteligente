@@ -73,21 +73,73 @@ function setView(v){
  render();
 }
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>setView(b.dataset.view));
+/* Menu em gaveta (mobile) + botão voltar do celular.
+   No celular (≤760px) a barra lateral vira uma gaveta que desliza por cima
+   do conteúdo; no desktop ela continua estática como sempre foi.
+   O botão voltar do celular tem prioridade: (a) fecha um formulário
+   aberto; (b) fecha a gaveta; (c) mostra a confirmação de saída.
+   A guarda é uma entrada extra no histórico (pushState na carga): o voltar
+   dispara popstate em vez de sair, e o diálogo é mostrado. "Sim" deixa a
+   navegação seguir (history.back): no navegador volta para a página
+   anterior; no PWA instalado, sem página anterior, o app fecha no próximo
+   voltar — a guarda já foi desarmada pelo "Sim", então não pergunta de novo.
+   window.close() é só um esforço extra, ignorado quando não permitido. */
 const menuToggle=document.getElementById("menuToggle");
 const mainSidebar=document.querySelector(".sidebar");
-if(menuToggle&&mainSidebar){
- menuToggle.addEventListener("click",()=>{
-  const open=mainSidebar.classList.toggle("menu-open");
+const drawerBackdrop=document.getElementById("drawerBackdrop");
+const drawerClose=document.getElementById("drawerClose");
+const drawerThemeToggle=document.getElementById("drawerThemeToggle");
+function isDrawerOpen(){return !!(mainSidebar&&mainSidebar.classList.contains("menu-open"));}
+function setDrawer(open){
+ if(!mainSidebar)return;
+ mainSidebar.classList.toggle("menu-open",open);
+ if(drawerBackdrop)drawerBackdrop.classList.toggle("open",open);
+ if(document.body&&document.body.style)document.body.style.overflow=open?"hidden":"";
+ if(menuToggle){
   menuToggle.setAttribute("aria-expanded",String(open));
-  menuToggle.querySelector(".menu-toggle-icon").textContent=open?"✕":"☰";
-  menuToggle.querySelector("span:last-child").textContent=open?"Fechar":"Menu";
+  const icon=menuToggle.querySelector(".menu-toggle-icon");
+  if(icon)icon.textContent=open?"✕":"☰";
+  const label=menuToggle.querySelector("span:last-child");
+  if(label)label.textContent=open?"Fechar":"Menu";
+ }
+}
+function closeDrawer(){setDrawer(false);}
+if(menuToggle&&mainSidebar){
+ menuToggle.addEventListener("click",()=>{setDrawer(!isDrawerOpen());});
+ document.querySelectorAll(".sidebar [data-view]").forEach(b=>b.addEventListener("click",()=>{setDrawer(false);}));
+}
+if(drawerClose)drawerClose.addEventListener("click",()=>{setDrawer(false);});
+if(drawerBackdrop)drawerBackdrop.addEventListener("click",()=>{setDrawer(false);});
+if(drawerThemeToggle)drawerThemeToggle.addEventListener("click",()=>{const top=document.getElementById("themeToggle");if(top)top.click();});
+const exitRoot=document.getElementById("exitRoot");
+let exitDialogOpen=false,exitConfirmed=false;
+function isModalOpen(){const r=$("#modalRoot");return !!(r&&String(r.innerHTML||"").trim());}
+function closeModal(){const r=$("#modalRoot");if(r)r.innerHTML="";}
+function closeExitDialog(){if(exitRoot)exitRoot.innerHTML="";exitDialogOpen=false;}
+function armExitGuard(){try{if(typeof history!=="undefined"&&history&&typeof history.pushState==="function")history.pushState({agendaGuard:true},"",location.href);}catch{}}
+function showExitDialog(){
+ if(!exitRoot)return;
+ exitDialogOpen=true;
+ exitRoot.innerHTML='<div class="modal-backdrop exit-backdrop"><section class="modal exit-modal" role="alertdialog" aria-modal="true" aria-labelledby="exitTitle"><div class="modal-head"><h2 id="exitTitle">Quer sair do aplicativo?</h2><button class="close" type="button" id="exitNoX" aria-label="Fechar">×</button></div><p class="muted">Você vai fechar o Agenda Inteligente.</p><div class="exit-actions"><button class="secondary-button" type="button" id="exitNo">Não</button><button class="primary" type="button" id="exitYes">Sim, sair</button></div></section></div>';
+ const close=()=>{closeExitDialog();};
+ const no=exitRoot.querySelector("#exitNo");if(no)no.addEventListener("click",close);
+ const x=exitRoot.querySelector("#exitNoX");if(x)x.addEventListener("click",close);
+ const bd=exitRoot.querySelector(".modal-backdrop");if(bd)bd.addEventListener("click",e=>{if(e.target===bd)close();});
+ const yes=exitRoot.querySelector("#exitYes");if(yes)yes.addEventListener("click",()=>{
+  exitConfirmed=true;closeExitDialog();
+  try{if(typeof history!=="undefined"&&history&&typeof history.back==="function")history.back();}catch{}
+  try{if(typeof window!=="undefined"&&typeof window.close==="function")window.close();}catch{}
  });
- document.querySelectorAll(".sidebar [data-view]").forEach(b=>b.addEventListener("click",()=>{
-  mainSidebar.classList.remove("menu-open");
-  menuToggle.setAttribute("aria-expanded","false");
-  menuToggle.querySelector(".menu-toggle-icon").textContent="☰";
-  menuToggle.querySelector("span:last-child").textContent="Menu";
- }));
+}
+if(typeof window!=="undefined"&&window&&typeof window.addEventListener==="function"&&typeof history!=="undefined"&&history&&typeof history.pushState==="function"){
+ armExitGuard();
+ window.addEventListener("popstate",()=>{
+  if(exitConfirmed)return;
+  if(isModalOpen()){closeModal();armExitGuard();return;}
+  if(isDrawerOpen()){closeDrawer();armExitGuard();return;}
+  if(exitDialogOpen){closeExitDialog();armExitGuard();return;}
+  showExitDialog();armExitGuard();
+ });
 }
 function row(title,sub,amount="",paid=null,action=""){return '<div class="list-item"><div><strong>'+esc(title)+'</strong><small>'+esc(sub)+'</small></div><div style="text-align:right">'+(amount?'<strong>'+money(amount)+'</strong> ':"")+(paid===null?"":'<span class="pill '+(paid?"paid":"")+'">'+(paid?"Pago":"Pendente")+'</span>')+action+'</div></div>';}
 /* Valores iniciais do formulário de edição, por tipo. */

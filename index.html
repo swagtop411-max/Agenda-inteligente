@@ -18,7 +18,7 @@
   <link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <script>try{var __t=localStorage.getItem("agendaInteligente_theme");if(__t==="marinho"||__t==="escuro"){document.documentElement.dataset.theme=__t;}}catch(__e){}</script>
-  <link rel="stylesheet" href="styles.css?v=20261207-2">
+  <link rel="stylesheet" href="styles.css?v=20261207-3">
   <title>Agenda Inteligente</title>
 </head>
 <body>
@@ -28,6 +28,7 @@
   </header>
   <div class="app-shell">
     <aside class="sidebar">
+      <div class="drawer-head"><div class="drawer-brand"><span class="brand-mark">AI</span><div><strong>Agenda Inteligente</strong><small>Organização simples, vida mais leve</small></div></div><button class="close" id="drawerClose" type="button" aria-label="Fechar menu">×</button></div>
       <nav id="mainNavigation" aria-label="Menu principal">
         <button class="nav-item active" data-view="home">⌂ <span>Início</span></button>
         <button class="nav-item" data-view="agenda">▦ <span>Agenda</span></button>
@@ -38,6 +39,7 @@
         <button class="nav-item" data-view="family">♧ <span>Família</span></button>
       </nav>
       <div class="sidebar-note"><strong>Seu dia, em ordem.</strong><p>Compromissos e finanças reunidos em um só lugar.</p></div>
+      <div class="drawer-foot"><button class="drawer-theme" id="drawerThemeToggle" type="button">◐ Escuro</button><p class="drawer-foot-note">Seu dia, em ordem.</p></div>
     </aside>
     <main id="mainContent" class="main-content">
       <section class="welcome"><div><p class="eyebrow">PAINEL PESSOAL</p><h1>Bom dia!</h1><p class="muted">Aqui está um resumo da sua organização.</p></div><button class="primary-button" id="quickAdd">＋ Novo registro</button></section>
@@ -49,10 +51,12 @@
       <section class="panel"><div class="panel-heading"><div><p class="eyebrow">ACESSO RÁPIDO</p><h2>O que deseja registrar?</h2></div></div><div class="quick-actions"><button class="quick-card" data-action="event"><span>▦</span><strong>Compromisso</strong><small>Organize seus horários</small></button><button class="quick-card" data-action="bill"><span>◈</span><strong>Conta ou despesa</strong><small>Controle seus pagamentos</small></button><button class="quick-card" data-action="purchase"><span>＋</span><strong>Nova compra</strong><small>Registre parcelas e compras</small></button></div></section>
     </main>
   </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
   <div id="modalRoot"></div>
+  <div id="exitRoot"></div>
   <script src="finance-core.js?v=20261207-1"></script>
   <script src="sync-core.js?v=20261207-2"></script>
-  <script src="app.js?v=20261207-7"></script>
+  <script src="app.js?v=20261207-8"></script>
   <!-- Supabase JS fixado na versão exata com SRI. O arquivo servido pelo
        unpkg é o byte a byte do pacote npm (dist/umd/supabase.js); o hash
        sha384 abaixo foi verificado em 2026-12-07. Não use a URL genérica
@@ -100,11 +104,13 @@
   var META={escuro:"#0a0a0c",marinho:"#0d2b4a"};
   var LABEL={escuro:"◐ Escuro",marinho:"◐ Marinho"};
   var btn=document.getElementById("themeToggle");
+  var drawerBtn=document.getElementById("drawerThemeToggle");
   function apply(t){
     document.documentElement.dataset.theme=t;
     var m=document.querySelector('meta[name="theme-color"]');
     if(m){m.setAttribute("content",META[t]);}
     if(btn){btn.textContent=LABEL[t];}
+    if(drawerBtn){drawerBtn.textContent=LABEL[t];}
   }
   var saved=null;
   try{saved=localStorage.getItem(KEY);}catch(e){}

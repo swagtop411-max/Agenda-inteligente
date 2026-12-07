@@ -23,7 +23,14 @@ class StubElement {
     this.style = {};
     this.dataset = {};
     this.children = [];
-    this.classList = {toggle() {}, add() {}, remove() {}, contains() { return false; }};
+    const _cls = new Set();
+    this.classList = {
+      toggle(c, force) { if (force === undefined) { if (_cls.has(c)) _cls.delete(c); else _cls.add(c); } else if (force) _cls.add(c); else _cls.delete(c); return _cls.has(c); },
+      add(c) { _cls.add(c); },
+      remove(c) { _cls.delete(c); },
+      contains(c) { return _cls.has(c); },
+    };
+    this._handlers = {};
     this._queryCache = new Map();
     this._moneyInput = null;
     // Formulários expõem `elements` por nome, como no DOM.
@@ -45,7 +52,8 @@ class StubElement {
     }
     return [];
   }
-  addEventListener() {}
+  addEventListener(type, fn) { (this._handlers[type] = this._handlers[type] || []).push(fn); }
+  fire(type, event) { (this._handlers[type] || []).forEach((fn) => fn(event || {})); }
   removeEventListener() {}
   appendChild() {}
   insertAdjacentElement() {}
@@ -73,7 +81,7 @@ function createSandbox() {
   const document = {
     querySelector: (sel) => elementFor("q:" + sel),
     querySelectorAll: () => [],
-    getElementById: (id) => (id === "menuToggle" ? null : elementFor("id:" + id)),
+    getElementById: (id) => elementFor("id:" + id),
     createElement: () => new StubElement(),
     addEventListener() {},
     removeEventListener() {},
@@ -88,7 +96,7 @@ function createSandbox() {
     localStorage,
     document,
     location: {hash: "", href: "http://localhost/"},
-    history: {replaceState() {}},
+    history: {replaceState() {}, pushState() { this._pushed = (this._pushed || 0) + 1; }, back() { this._backed = (this._backed || 0) + 1; }, _pushed: 0, _backed: 0},
     navigator: {onLine: true},
     MutationObserver: class { constructor() {} observe() {} disconnect() {} },
     Event: class { constructor(type) { this.type = type; } },
@@ -97,7 +105,7 @@ function createSandbox() {
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
-  sandbox.addEventListener = () => {};
+  sandbox.addEventListener = (type, fn) => { (sandbox._listeners = sandbox._listeners || {})[type] = fn; };
   sandbox.removeEventListener = () => {};
   sandbox.dispatchEvent = () => true;
   sandbox.globalThis = sandbox;
@@ -177,4 +185,52 @@ test("a tela Financeiro liga os botões e o formulário abre com submit", () => 
   assert.equal(modal.querySelectorAll("[data-money]").length, 1);
   const form = modal.querySelector("#recordForm");
   assert.equal(typeof form.onsubmit, "function", "o formulário de conta não ganhou onsubmit");
+});
+
+/* Gaveta do menu + guarda do botão voltar (2026-12-07): na carga, uma
+   entrada de guarda é empurrada no histórico; o primeiro voltar abre o
+   diálogo "Quer sair do aplicativo?"; o segundo voltar (com o diálogo
+   aberto) fecha o diálogo; "Sim" desarma a guarda e volta no histórico.
+   setDrawer(true/false) abre e fecha a gaveta. Limite honesto: o harness
+   não testa a animação CSS nem o fechar real do PWA — isso precisa de
+   teste no aparelho. */
+test("a gaveta abre/fecha e o voltar pede confirmação antes de sair", () => {
+  const {ctx, sandbox, elements} = loadApp();
+  assert.equal(sandbox.history._pushed, 1, "a guarda do voltar não foi armada na carga");
+  const popstate = sandbox._listeners && sandbox._listeners.popstate;
+  assert.equal(typeof popstate, "function", "sem listener de popstate");
+  const sidebar = elements.get("q:.sidebar");
+  const backdrop = elements.get("id:drawerBackdrop");
+  vm.runInContext("setDrawer(true)", ctx);
+  assert.equal(sidebar.classList.contains("menu-open"), true, "a gaveta não abriu");
+  assert.equal(backdrop.classList.contains("open"), true, "o fundo da gaveta não abriu");
+  assert.equal(vm.runInContext("isDrawerOpen()", ctx), true);
+  vm.runInContext("setDrawer(false)", ctx);
+  assert.equal(sidebar.classList.contains("menu-open"), false, "a gaveta não fechou");
+  assert.equal(backdrop.classList.contains("open"), false);
+  // Voltar sem nada aberto: abre o diálogo de saída.
+  popstate();
+  const exitRoot = elements.get("id:exitRoot");
+  assert.match(exitRoot.innerHTML, /Quer sair do aplicativo\?/);
+  assert.match(exitRoot.innerHTML, /Sim, sair/);
+  assert.equal(vm.runInContext("exitDialogOpen", ctx), true);
+  // Voltar com o diálogo aberto: fecha o diálogo, sem sair.
+  popstate();
+  assert.equal(exitRoot.innerHTML, "", "o diálogo não fechou no segundo voltar");
+  assert.equal(vm.runInContext("exitDialogOpen", ctx), false);
+  assert.equal(sandbox.history._backed, 0, "não devia ter voltado no histórico ainda");
+  // "Sim" num app novo (o stub reaproveita o botão entre diálogos e
+  // acumularia listeners — no DOM real cada diálogo cria botões novos).
+  const second = loadApp();
+  const popstate2 = second.sandbox._listeners.popstate;
+  popstate2();
+  const exitRoot2 = second.elements.get("id:exitRoot");
+  assert.match(exitRoot2.innerHTML, /Quer sair do aplicativo\?/);
+  exitRoot2.querySelector("#exitYes").fire("click");
+  assert.equal(vm.runInContext("exitConfirmed", second.ctx), true, "'Sim' não desarmou a guarda");
+  assert.equal(exitRoot2.innerHTML, "", "o diálogo não fechou no 'Sim'");
+  assert.equal(second.sandbox.history._backed, 1, "'Sim' não voltou no histórico");
+  // Com a guarda desarmada, outro voltar não reabre o diálogo.
+  popstate2();
+  assert.equal(exitRoot2.innerHTML, "");
 });

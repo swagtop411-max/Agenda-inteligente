@@ -129,7 +129,13 @@ function renderAuth(mode="login"){
  };
 }
 function escapeHtml(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-async function getRows(table){const {data,error}=await client.from(table).select("*");if(error)throw error;return data||[];}
+/* Leitura paginada: o PostgREST limita a 1000 linhas por resposta; sem paginar,
+   um aparelho com mais de 1000 registros veria um subconjunto arbitrário da
+   nuvem. A ordenação explícita por id mantém as páginas estáveis. */
+async function getRows(table){const pageSize=1000,all=[];let from=0;for(;;){const {data,error}=await client.from(table).select("*").order("id").range(from,from+pageSize-1);if(error)throw error;all.push(...(data||[]));if(!data||data.length<pageSize)break;from+=pageSize;}return all;}
+/* Leitura que não aborta a sincronização: a falha fica registrada e a tabela
+   volta vazia — a mesclagem mantém os dados locais e o envio reenvia por id. */
+async function safeGetRows(table,failures){try{return await getRows(table);}catch(err){failures.push({table,error:String(err.message||err)});console.warn("Agenda Inteligente: leitura da nuvem falhou:",table,err);return [];}}
 const baselineKey=()=> "agendaInteligente_sync_baseline_"+session.user.id;
 const tombstoneKey=()=> "agendaInteligente_sync_tombstones_"+session.user.id;
 const familyAccessKey=()=> "agendaInteligente_family_access_"+(session?.user?.id||"anon");
@@ -169,11 +175,14 @@ function recordConflicts(list){
  writeConflicts(result.rows);
  return result.added;
 }
-function addTombstone(table,id,at){
+/* Lápide: registra a exclusão com a família do registro (4º argumento,
+   opcional), para a exclusão propagar na família certa; sem família conhecida,
+   syncTombstones usa a família ativa como fallback. */
+function addTombstone(table,id,at,familyId){
  if(!id)return;
  const rows=readTombstones(),key=table+"|"+String(id),stamp=at||new Date().toISOString(),i=rows.findIndex(x=>x.table_name+"|"+x.record_id===key);
- if(i>=0){if(String(rows[i].deleted_at)<stamp)rows[i].deleted_at=stamp;}
- else rows.push({table_name:table,record_id:String(id),deleted_at:stamp});
+ if(i>=0){if(String(rows[i].deleted_at)<stamp)rows[i].deleted_at=stamp;if(familyId&&!rows[i].family_id)rows[i].family_id=familyId;}
+ else rows.push({table_name:table,record_id:String(id),deleted_at:stamp,...(familyId?{family_id:familyId}:{})});
  writeTombstones(rows);
 }
 function trackArray(table,current,previous){
@@ -185,7 +194,7 @@ function trackArray(table,current,previous){
   if(!old||recordSignature(old)!==recordSignature(x))x.updatedAt=now;
   else if(!x.updatedAt)x.updatedAt=old.updatedAt||now;
  });
- before.forEach((x,id)=>{if(!after.has(id))addTombstone(table,id,now);});
+ before.forEach((x,id)=>{if(!after.has(id))addTombstone(table,id,now,x.familyId);});
 }
 function trackLocalChanges(){
  const before=readBaseline()||{events:[],cards:[],bills:[],incomes:[],debts:[],budgets:{}};
@@ -204,18 +213,30 @@ function trackLocalChanges(){
   if(!old||recordSignature(oldWithoutPayments)!==recordSignature(currentWithoutPayments))d.updatedAt=now;
   else if(!d.updatedAt)d.updatedAt=old.updatedAt||now;
  });
- oldDebtMap.forEach((d,id)=>{if(!newDebtMap.has(id)){addTombstone("debts",id,now);(d.payments||[]).forEach(p=>addTombstone("debt_payments",p.id,now));}});
+ oldDebtMap.forEach((d,id)=>{if(!newDebtMap.has(id)){addTombstone("debts",id,now,d.familyId);(d.payments||[]).forEach(p=>addTombstone("debt_payments",p.id,now,d.familyId));}});
  const beforeBudgets=before.budgets||{};
  if(!db.budgetUpdatedAt||typeof db.budgetUpdatedAt!=="object")db.budgetUpdatedAt={};
  Object.entries(db.budgets||{}).forEach(([month,cats])=>Object.entries(cats||{}).forEach(([category,amount])=>{
-  /* Carimbo de upgrade: um orçamento alterado antes desta versão ganha o
-     carimbo atual para não ser apagado por um valor remoto mais antigo. */
-  if(Number(amount)!==Number(beforeBudgets?.[month]?.[category])&&!db.budgetUpdatedAt[month+"|"+category])db.budgetUpdatedAt[month+"|"+category]=new Date().toISOString();
+  /* Carimbo de edição: sempre que o valor difere da base, o carimbo é o
+     atual — inclusive nas edições após a primeira, senão a edição posterior
+     perde para o valor remoto no mergeBudgets. */
+  if(Number(amount)!==Number(beforeBudgets?.[month]?.[category]))db.budgetUpdatedAt[month+"|"+category]=new Date().toISOString();
+ }));
+ /* Exclusão de orçamento: a chave some da base local — registra a lápide
+    ("mês|categoria") para a exclusão propagar à nuvem e aos outros aparelhos.
+    A família do orçamento não fica guardada no aparelho; syncTombstones usa
+    a família ativa como fallback nesse caso. */
+ Object.entries(beforeBudgets).forEach(([month,cats])=>Object.keys(cats||{}).forEach(category=>{
+  if(db.budgets?.[month]?.[category]===undefined)addTombstone("budgets",month+"|"+category,now);
  }));
 }
+/* Envio: a falha de uma tabela não aborta as demais — cada falha fica
+   registrada e a sincronização continua; o contador vai para lastMessage.
+   Devolve a lista de falhas (vazia quando tudo foi enviado). */
 async function pushLocal(rows,remote,tombstones){
  const dead=new Set(tombstones.map(x=>x.table_name+"|"+x.record_id));
  const viewer=familyRole==="viewer";
+ const failures=[];
  for(const t of ["events","cards","incomes","debts","bills","debt_payments"]){
   const remoteMap=new Map((remote[t]||[]).map(x=>[String(x.id),x]));
   const pending=(rows[t]||[]).filter(x=>{
@@ -227,8 +248,8 @@ async function pushLocal(rows,remote,tombstones){
    return !old||Date.parse(x.updated_at||0)>Date.parse(old.updated_at||0);
   });
   if(!pending.length)continue;
-  const {error}=await client.from(t).upsert(pending,{onConflict:"id"});
-  if(error)throw error;
+  try{const {error}=await client.from(t).upsert(pending,{onConflict:"id"});if(error)throw error;}
+  catch(err){failures.push({table:t,error:String(err.message||err)});console.warn("Agenda Inteligente: envio falhou:",t,err);}
  }
  const remoteBudgets=new Map();(remote.budgets||[]).forEach(x=>{const key=String(x.month).slice(0,7)+"|"+x.category,old=remoteBudgets.get(key);if(!old||(x.family_id&&!old.family_id)||(x.user_id===session.user.id&&!old.family_id))remoteBudgets.set(key,x);});
  const pendingBudgets=(rows.budgets||[]).filter(x=>{
@@ -246,17 +267,23 @@ async function pushLocal(rows,remote,tombstones){
    else{const {error}=await client.from("budgets").upsert([payload],{onConflict:"user_id,month,category"});if(error)throw error;}
   }catch(err){
    if(err&&err.code==="23505"){
-    const refetched=await getRows("budgets");
-    const again=refetched.find(r=>String(r.month).slice(0,7)===String(row.month).slice(0,7)&&r.category===row.category&&((r.family_id||null)===(row.family_id||null)));
-    if(again){const {error}=await client.from("budgets").update(payload).eq("id",again.id);if(error)throw error;}
-    else throw err;
-   }else throw err;
+    /* Conflito de unicidade: outro aparelho criou a linha no mesmo instante —
+       relê e atualiza; se a releitura falhar, registra e segue em vez de
+       abortar a sincronização. */
+    try{
+     const refetched=await getRows("budgets");
+     const again=refetched.find(r=>String(r.month).slice(0,7)===String(row.month).slice(0,7)&&r.category===row.category&&((r.family_id||null)===(row.family_id||null)));
+     if(again){const {error}=await client.from("budgets").update(payload).eq("id",again.id);if(error)throw error;}
+     else failures.push({table:"budgets",error:"conflito 23505 sem linha correspondente na releitura"});
+    }catch(retryErr){failures.push({table:"budgets",error:String(retryErr.message||retryErr)});}
+   }else failures.push({table:"budgets",error:String(err.message||err)});
   }
  }
+ return failures;
 }
 async function syncTombstones(localRows,familyId=null){
- if(localRows.length){const payload=localRows.map(x=>({user_id:session.user.id,...(familyId?{family_id:familyId}:{}),table_name:x.table_name,record_id:x.record_id,deleted_at:x.deleted_at}));const {error}=await client.from("sync_deletions").upsert(payload,{onConflict:"user_id,table_name,record_id"});if(error)throw error;}
- const {data,error}=await client.from("sync_deletions").select("table_name,record_id,deleted_at");
+ if(localRows.length){const payload=localRows.map(x=>({user_id:session.user.id,...((x.family_id||familyId)?{family_id:x.family_id||familyId}:{}),table_name:x.table_name,record_id:x.record_id,deleted_at:x.deleted_at}));const {error}=await client.from("sync_deletions").upsert(payload,{onConflict:"user_id,table_name,record_id"});if(error)throw error;}
+ const {data,error}=await client.from("sync_deletions").select("table_name,record_id,deleted_at,family_id");
  if(error)throw error;
  const merged=new Map();
  [...localRows,...(data||[])].forEach(x=>{const k=x.table_name+"|"+x.record_id,old=merged.get(k);if(!old||String(x.deleted_at)>String(old.deleted_at))merged.set(k,x);});
@@ -271,6 +298,19 @@ async function syncTombstones(localRows,familyId=null){
    try{const {error:delError}=await client.from(t).delete().eq("id",id);if(delError)throw delError;}
    catch(delError){console.warn("Agenda Inteligente: exclusão não aplicada na nuvem:",t,id,delError);}
   }
+ }
+ /* Orçamentos: a lápide guarda "mês|categoria". Apaga a linha da nuvem pelo
+    mês e pela categoria, restrita às linhas do usuário ou da família da
+    lápide — sem esse filtro, apagaria o orçamento da mesma chave em outra
+    família. O RLS continua valendo por cima. */
+ for(const x of all.filter(x=>x.table_name==="budgets")){
+  const [month,category]=String(x.record_id).split("|");
+  if(!month||!category)continue;
+  try{
+   let q=client.from("budgets").delete().eq("month",month+"-01").eq("category",category);
+   q=x.family_id?q.or("user_id.eq."+session.user.id+",family_id.eq."+x.family_id):q.eq("user_id",session.user.id);
+   const {error:delError}=await q;if(delError)throw delError;
+  }catch(delError){console.warn("Agenda Inteligente: exclusão não aplicada na nuvem:","budgets",x.record_id,delError);}
  }
  return all;
 }
@@ -326,10 +366,17 @@ async function syncNow(showUI){
   trackLocalChanges();
   let tombstones=await syncTombstones(readTombstones(),activeFamilyId);
   applyTombstones(tombstones,db);
-  let remote={};for(const t of tables)remote[t]=await getRows(t);
+  const fetchFailures=[];
+  let remote={};for(const t of tables)remote[t]=await safeGetRows(t,fetchFailures);
   const cloudDb=remoteToLocal(remote,activeFamilyId,session.user.id);
-  const newConflicts=[...detectConflicts(baselineBeforeSync,db,cloudDb),...mergeBudgets(cloudDb.budgets,cloudDb.budgetMeta,baselineBeforeSync?.budgets,db)];
-  const conflictsAdded=recordConflicts(newConflicts);
+  /* Segunda purga: com o meta remoto dá para saber a família de cada
+     orçamento e descartar os de famílias das quais o usuário saiu. */
+  if(familyContextOk&&purgeOrphanFamilyRows(familyContexts.map(c=>c.family_id),db,baselineBeforeSync,session.user.id,cloudDb.budgetMeta)){
+   persistLocal();
+   safeSetItem(baselineKey(),JSON.stringify(baselineBeforeSync));
+  }
+  const newConflicts=[...detectConflicts(baselineBeforeSync,db,cloudDb),...mergeBudgets(cloudDb.budgets,cloudDb.budgetMeta,baselineBeforeSync?.budgets,db,tombstones)];
+  let conflictsAdded=recordConflicts(newConflicts);
   ["events","cards","bills","incomes"].forEach(t=>{db[t]=mergeVersioned(db[t],cloudDb[t]);});
   const cloudDebtMap=new Map(cloudDb.debts.map(x=>[String(x.id),x]));
   db.debts=mergeVersioned(db.debts,cloudDb.debts).map(d=>{
@@ -340,8 +387,8 @@ async function syncNow(showUI){
   applyTombstones(tombstones,db);
   persistLocal();
   const rows=localToRemote(db,remote,activeFamilyId,session.user.id,familyRole);
-  await pushLocal(rows,remote,tombstones);
-  remote={};for(const t of tables)remote[t]=await getRows(t);
+  const pushFailures=await pushLocal(rows,remote,tombstones);
+  remote={};for(const t of tables)remote[t]=await safeGetRows(t,fetchFailures);
   const confirmed=remoteToLocal(remote,activeFamilyId,session.user.id);
   ["events","cards","bills","incomes"].forEach(t=>{db[t]=mergeVersioned(db[t],confirmed[t]);});
   const confirmedDebtMap=new Map(confirmed.debts.map(x=>[String(x.id),x]));
@@ -349,7 +396,7 @@ async function syncNow(showUI){
    const remoteDebt=confirmedDebtMap.get(String(d.id));
    return remoteDebt?{...d,payments:mergeVersioned(d.payments||[],remoteDebt.payments||[])}:d;
   });
-  mergeBudgets(confirmed.budgets,confirmed.budgetMeta,baselineBeforeSync?.budgets,db);
+  conflictsAdded+=recordConflicts(mergeBudgets(confirmed.budgets,confirmed.budgetMeta,baselineBeforeSync?.budgets,db,tombstones));
   applyTombstones(tombstones,db);
   persistLocal();
   await cleanupTombstones();
@@ -358,6 +405,8 @@ async function syncNow(showUI){
   retryCount=0;clearTimeout(retryTimer);syncState="synced";
   lastMessage="Sincronização segura concluída. "+db.events.length+" compromisso(s), "+db.bills.length+" parcela(s), "+db.cards.length+" cartão(ões), "+db.incomes.length+" receita(s) e "+db.debts.length+" dívida(s) disponíveis.";
   if(conflictsAdded)lastMessage+=" "+conflictsAdded+" conflito(s) de sincronização registrado(s) — veja em Backup e segurança.";
+  const syncFailures=[...fetchFailures,...pushFailures];
+  if(syncFailures.length)lastMessage+=" "+syncFailures.length+" falha(s) de sincronização ("+[...new Set(syncFailures.map(f=>f.table))].join(", ")+") — os dados locais foram preservados; tente sincronizar novamente.";
   if(longOffline)lastMessage+=" Este aparelho ficou mais de 90 dias sem sincronizar: confira se nenhum registro excluído reapareceu.";
   return true;
  }catch(err){

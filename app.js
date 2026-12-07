@@ -83,12 +83,19 @@ document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>setView(b.data
    além da guarda e da entrada inicial (history.go(-history.length) quando
    o histórico tem até 2 entradas, como no PWA aberto pela tela inicial;
    um único history.back() quando há páginas anteriores de verdade, para
-   não pular uma página que o usuário queira). Se a página continuar
-   visível depois do "Sim", aparece uma tela de adeus pedindo outro voltar
-   — a guarda fica desarmada enquanto ela está na tela, então esse voltar
-   fecha o app em vez de perguntar de novo; "Voltar ao app" rearma a
-   guarda. window.close() é só um esforço extra, ignorado quando não
-   permitido: o navegador não deixa uma página fechar a própria aba. */
+   não pular uma página que o usuário queira). A tela de adeus aparece
+   IMEDIATAMENTE no "Sim" (sem espera): se a navegação fechar a página de
+   verdade, ela nem chega a renderizar; se a página continuar visível, o
+   usuário vê na hora que o app está fechado, em vez de voltar a ver o
+   Financeiro e achar que nada aconteceu. A guarda fica desarmada
+   enquanto ela está na tela, então o próximo voltar do sistema fecha o
+   app em vez de perguntar de novo; "Voltar ao app" rearma a guarda.
+   window.close() é só um esforço extra, ignorado quando não permitido:
+   o navegador não deixa uma página fechar a própria aba. Limite honesto:
+   uma página web não consegue fechar sozinha a atividade do Android com
+   um toque — só o botão voltar do sistema, com o histórico na primeira
+   entrada e a guarda desarmada, fecha o PWA. "Sim" + mais um voltar
+   físico é o comportamento mais próximo que a web permite. */
 const menuToggle=document.getElementById("menuToggle");
 const mainSidebar=document.querySelector(".sidebar");
 const drawerBackdrop=document.getElementById("drawerBackdrop");
@@ -125,7 +132,7 @@ function armExitGuard(){try{if(typeof history!=="undefined"&&history&&typeof his
 function showExitGoodbye(){
  if(!exitRoot)return;
  exitGoodbyeOpen=true;
- exitRoot.innerHTML='<div class="modal-backdrop exit-backdrop"><section class="modal exit-modal" role="alertdialog" aria-modal="true" aria-labelledby="exitGoodbyeTitle"><div class="modal-head"><h2 id="exitGoodbyeTitle">Você saiu do aplicativo</h2></div><p class="muted">Pressione voltar novamente para fechar o aplicativo.</p><div class="exit-actions"><button class="primary" type="button" id="exitBackToApp">Voltar ao app</button></div></section></div>';
+ exitRoot.innerHTML='<div class="modal-backdrop exit-backdrop"><section class="modal exit-modal" role="alertdialog" aria-modal="true" aria-labelledby="exitGoodbyeTitle"><div class="modal-head"><h2 id="exitGoodbyeTitle">Você saiu do aplicativo</h2></div><p class="muted">O aplicativo está fechado. Para sair da tela, pressione o botão voltar do celular mais uma vez.</p><div class="exit-actions"><button class="primary" type="button" id="exitBackToApp">Voltar ao app</button></div></section></div>';
  const back=exitRoot.querySelector("#exitBackToApp");
  if(back)back.addEventListener("click",()=>{exitConfirmed=false;exitGoodbyeOpen=false;closeExitDialog();armExitGuard();});
 }
@@ -154,10 +161,13 @@ function showExitDialog(){
    }
   }catch{}
   try{if(typeof window!=="undefined"&&typeof window.close==="function")window.close();}catch{}
-  // Se a página continuar visível, o voltar não fechou o app: mostra a
-  // tela de adeus. A guarda segue desarmada, então o próximo voltar do
-  // sistema fecha o app em vez de perguntar de novo.
-  setTimeout(()=>{try{if(exitConfirmed&&typeof document!=="undefined"&&document&&document.visibilityState==="visible")showExitGoodbye();}catch{}},600);
+  // Tela de adeus IMEDIATA (sem timer): se a navegação acima fechar a
+  // página de verdade, ela nem chega a renderizar; se a página continuar
+  // visível, o usuário vê na hora que o app está fechado, em vez de
+  // voltar a ver o Financeiro e achar que o "Sim" não fez nada. A guarda
+  // segue desarmada, então o próximo voltar do sistema fecha o app em
+  // vez de perguntar de novo.
+  try{if(exitConfirmed&&typeof document!=="undefined"&&document&&document.visibilityState==="visible")showExitGoodbye();}catch{}
  });
 }
 if(typeof window!=="undefined"&&window&&typeof window.addEventListener==="function"&&typeof history!=="undefined"&&history&&typeof history.pushState==="function"){

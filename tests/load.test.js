@@ -96,7 +96,7 @@ function createSandbox() {
     localStorage,
     document,
     location: {hash: "", href: "http://localhost/"},
-    history: {replaceState() {}, pushState() { this._pushed = (this._pushed || 0) + 1; }, back() { this._backed = (this._backed || 0) + 1; }, _pushed: 0, _backed: 0},
+    history: {replaceState() {}, pushState() { this._pushed = (this._pushed || 0) + 1; }, back() { this._backed = (this._backed || 0) + 1; }, go(delta) { this._went = delta; }, length: 1, _pushed: 0, _backed: 0},
     navigator: {onLine: true},
     MutationObserver: class { constructor() {} observe() {} disconnect() {} },
     Event: class { constructor(type) { this.type = type; } },
@@ -190,10 +190,11 @@ test("a tela Financeiro liga os botões e o formulário abre com submit", () => 
 /* Gaveta do menu + guarda do botão voltar (2026-12-07): na carga, uma
    entrada de guarda é empurrada no histórico; o primeiro voltar abre o
    diálogo "Quer sair do aplicativo?"; o segundo voltar (com o diálogo
-   aberto) fecha o diálogo; "Sim" desarma a guarda e volta no histórico.
-   setDrawer(true/false) abre e fecha a gaveta. Limite honesto: o harness
-   não testa a animação CSS nem o fechar real do PWA — isso precisa de
-   teste no aparelho. */
+   aberto) fecha o diálogo; "Sim" desarma a guarda e volta além dela
+   (history.go(-history.length) no PWA, com 2 entradas; um único back()
+   numa aba com páginas anteriores). setDrawer(true/false) abre e fecha a
+   gaveta. Limite honesto: o harness não testa a animação CSS nem o fechar
+   real do PWA — isso precisa de teste no aparelho. */
 test("a gaveta abre/fecha e o voltar pede confirmação antes de sair", () => {
   const {ctx, sandbox, elements} = loadApp();
   assert.equal(sandbox.history._pushed, 1, "a guarda do voltar não foi armada na carga");
@@ -226,11 +227,66 @@ test("a gaveta abre/fecha e o voltar pede confirmação antes de sair", () => {
   popstate2();
   const exitRoot2 = second.elements.get("id:exitRoot");
   assert.match(exitRoot2.innerHTML, /Quer sair do aplicativo\?/);
+  // Simulação do PWA: 1 entrada do app + 1 da guarda. O stub não acompanha
+  // o length sozinho; na vida real ele é 2 nesse ponto.
+  second.sandbox.history.length = 2;
   exitRoot2.querySelector("#exitYes").fire("click");
   assert.equal(vm.runInContext("exitConfirmed", second.ctx), true, "'Sim' não desarmou a guarda");
   assert.equal(exitRoot2.innerHTML, "", "o diálogo não fechou no 'Sim'");
-  assert.equal(second.sandbox.history._backed, 1, "'Sim' não voltou no histórico");
+  assert.equal(second.sandbox.history._went, -2, "'Sim' não voltou além da guarda no PWA");
+  assert.equal(second.sandbox.history._backed, 0, "'Sim' não devia usar back() no PWA");
   // Com a guarda desarmada, outro voltar não reabre o diálogo.
   popstate2();
   assert.equal(exitRoot2.innerHTML, "");
+});
+
+/* "Sim" precisa sair de verdade (2026-12-07): se a página continuar
+   visível ~600ms depois do "Sim", aparece a tela de adeus pedindo outro
+   voltar — a guarda fica desarmada enquanto ela está na tela, então esse
+   voltar fecha o app em vez de perguntar de novo; "Voltar ao app" fecha
+   a tela e rearma a guarda. Limite honesto: o harness simula o histórico
+   com contadores e a visibilidade com um campo no stub; o fechar real do
+   PWA no Android só se prova no aparelho. */
+test("a tela de adeus aparece se o 'Sim' não fechar o app, e 'Voltar ao app' rearma a guarda", async () => {
+  const {ctx, sandbox, elements} = loadApp();
+  sandbox.document.visibilityState = "visible";
+  const popstate = sandbox._listeners.popstate;
+  // Simulação do PWA: 1 entrada do app + 1 da guarda.
+  sandbox.history.length = 2;
+  popstate();
+  const exitRoot = elements.get("id:exitRoot");
+  assert.match(exitRoot.innerHTML, /Quer sair do aplicativo\?/);
+  exitRoot.querySelector("#exitYes").fire("click");
+  assert.equal(sandbox.history._went, -2, "'Sim' não voltou além da guarda no PWA");
+  // A página continuou visível: depois de ~600ms aparece a tela de adeus.
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.match(exitRoot.innerHTML, /Você saiu do aplicativo/);
+  assert.match(exitRoot.innerHTML, /Pressione voltar novamente para fechar o aplicativo/);
+  assert.match(exitRoot.innerHTML, /Voltar ao app/);
+  assert.equal(vm.runInContext("exitGoodbyeOpen", ctx), true);
+  // Voltar do sistema com a tela de adeus: não reabre o diálogo.
+  popstate();
+  assert.doesNotMatch(exitRoot.innerHTML, /Quer sair do aplicativo\?/);
+  assert.match(exitRoot.innerHTML, /Você saiu do aplicativo/);
+  // "Voltar ao app" fecha a tela e rearma a guarda.
+  exitRoot.querySelector("#exitBackToApp").fire("click");
+  assert.equal(exitRoot.innerHTML, "");
+  assert.equal(vm.runInContext("exitConfirmed", ctx), false, "a guarda não foi rearmada");
+  assert.equal(vm.runInContext("exitGoodbyeOpen", ctx), false);
+  assert.equal(sandbox.history._pushed, 3, "a guarda não foi rearmada no 'Voltar ao app'");
+  // Com a guarda rearmada, o voltar volta a pedir confirmação.
+  popstate();
+  assert.match(exitRoot.innerHTML, /Quer sair do aplicativo\?/);
+});
+
+test("'Sim' numa aba com páginas anteriores volta só uma vez", () => {
+  const {sandbox, elements} = loadApp();
+  const popstate = sandbox._listeners.popstate;
+  sandbox.history.length = 5;
+  popstate();
+  const exitRoot = elements.get("id:exitRoot");
+  assert.match(exitRoot.innerHTML, /Quer sair do aplicativo\?/);
+  exitRoot.querySelector("#exitYes").fire("click");
+  assert.equal(sandbox.history._backed, 1, "'Sim' devia voltar uma vez na aba do navegador");
+  assert.equal(sandbox.history._went, undefined, "'Sim' não devia usar go() na aba do navegador");
 });

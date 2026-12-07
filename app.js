@@ -79,11 +79,16 @@ document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>setView(b.data
    O botão voltar do celular tem prioridade: (a) fecha um formulário
    aberto; (b) fecha a gaveta; (c) mostra a confirmação de saída.
    A guarda é uma entrada extra no histórico (pushState na carga): o voltar
-   dispara popstate em vez de sair, e o diálogo é mostrado. "Sim" deixa a
-   navegação seguir (history.back): no navegador volta para a página
-   anterior; no PWA instalado, sem página anterior, o app fecha no próximo
-   voltar — a guarda já foi desarmada pelo "Sim", então não pergunta de novo.
-   window.close() é só um esforço extra, ignorado quando não permitido. */
+   dispara popstate em vez de sair, e o diálogo é mostrado. "Sim" volta
+   além da guarda e da entrada inicial (history.go(-history.length) quando
+   o histórico tem até 2 entradas, como no PWA aberto pela tela inicial;
+   um único history.back() quando há páginas anteriores de verdade, para
+   não pular uma página que o usuário queira). Se a página continuar
+   visível depois do "Sim", aparece uma tela de adeus pedindo outro voltar
+   — a guarda fica desarmada enquanto ela está na tela, então esse voltar
+   fecha o app em vez de perguntar de novo; "Voltar ao app" rearma a
+   guarda. window.close() é só um esforço extra, ignorado quando não
+   permitido: o navegador não deixa uma página fechar a própria aba. */
 const menuToggle=document.getElementById("menuToggle");
 const mainSidebar=document.querySelector(".sidebar");
 const drawerBackdrop=document.getElementById("drawerBackdrop");
@@ -112,11 +117,18 @@ if(drawerClose)drawerClose.addEventListener("click",()=>{setDrawer(false);});
 if(drawerBackdrop)drawerBackdrop.addEventListener("click",()=>{setDrawer(false);});
 if(drawerThemeToggle)drawerThemeToggle.addEventListener("click",()=>{const top=document.getElementById("themeToggle");if(top)top.click();});
 const exitRoot=document.getElementById("exitRoot");
-let exitDialogOpen=false,exitConfirmed=false;
+let exitDialogOpen=false,exitConfirmed=false,exitGoodbyeOpen=false;
 function isModalOpen(){const r=$("#modalRoot");return !!(r&&String(r.innerHTML||"").trim());}
 function closeModal(){const r=$("#modalRoot");if(r)r.innerHTML="";}
 function closeExitDialog(){if(exitRoot)exitRoot.innerHTML="";exitDialogOpen=false;}
 function armExitGuard(){try{if(typeof history!=="undefined"&&history&&typeof history.pushState==="function")history.pushState({agendaGuard:true},"",location.href);}catch{}}
+function showExitGoodbye(){
+ if(!exitRoot)return;
+ exitGoodbyeOpen=true;
+ exitRoot.innerHTML='<div class="modal-backdrop exit-backdrop"><section class="modal exit-modal" role="alertdialog" aria-modal="true" aria-labelledby="exitGoodbyeTitle"><div class="modal-head"><h2 id="exitGoodbyeTitle">Você saiu do aplicativo</h2></div><p class="muted">Pressione voltar novamente para fechar o aplicativo.</p><div class="exit-actions"><button class="primary" type="button" id="exitBackToApp">Voltar ao app</button></div></section></div>';
+ const back=exitRoot.querySelector("#exitBackToApp");
+ if(back)back.addEventListener("click",()=>{exitConfirmed=false;exitGoodbyeOpen=false;closeExitDialog();armExitGuard();});
+}
 function showExitDialog(){
  if(!exitRoot)return;
  exitDialogOpen=true;
@@ -127,8 +139,25 @@ function showExitDialog(){
  const bd=exitRoot.querySelector(".modal-backdrop");if(bd)bd.addEventListener("click",e=>{if(e.target===bd)close();});
  const yes=exitRoot.querySelector("#exitYes");if(yes)yes.addEventListener("click",()=>{
   exitConfirmed=true;closeExitDialog();
-  try{if(typeof history!=="undefined"&&history&&typeof history.back==="function")history.back();}catch{}
+  // Um único history.back() só volta da guarda para a entrada inicial do
+  // app — a mesma página, sem sair. No PWA aberto pela tela inicial o
+  // histórico tem só 2 entradas (app + guarda), então volta além das duas;
+  // com páginas anteriores de verdade, volta só uma para não pulá-las.
+  try{
+   if(typeof history!=="undefined"&&history){
+    const len=typeof history.length==="number"?history.length:0;
+    if(len>0&&len<=2&&typeof history.go==="function")history.go(-len);
+    else if(typeof history.back==="function"){
+     history.back();
+     if(typeof history.go!=="function")setTimeout(()=>{try{if(typeof history!=="undefined"&&history&&typeof history.back==="function")history.back();}catch{}},80);
+    }
+   }
+  }catch{}
   try{if(typeof window!=="undefined"&&typeof window.close==="function")window.close();}catch{}
+  // Se a página continuar visível, o voltar não fechou o app: mostra a
+  // tela de adeus. A guarda segue desarmada, então o próximo voltar do
+  // sistema fecha o app em vez de perguntar de novo.
+  setTimeout(()=>{try{if(exitConfirmed&&typeof document!=="undefined"&&document&&document.visibilityState==="visible")showExitGoodbye();}catch{}},600);
  });
 }
 if(typeof window!=="undefined"&&window&&typeof window.addEventListener==="function"&&typeof history!=="undefined"&&history&&typeof history.pushState==="function"){

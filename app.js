@@ -21,6 +21,52 @@ const fmt=d=>new Date(d+"T12:00:00").toLocaleDateString("pt-BR");
 function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function save(){localStorage.setItem(KEY,JSON.stringify(db));render();}
 function addMonths(s,n){let d=new Date(s+"T12:00:00"),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return d.toISOString().slice(0,10);}
+// Faturas do cartão: cada parcela pertence à fatura cujo vencimento cai no mesmo mês
+// da data de vencimento da parcela. O fechamento é o dia "closing" do cartão e o
+// vencimento da fatura é o dia "due": se o vencimento é depois do fechamento, a fatura
+// fecha e vence no mesmo mês; se o vencimento é no dia do fechamento ou antes, a fatura
+// fecha no mês anterior e vence no mês da parcela. Dias 29/30/31 são ajustados para o
+// último dia do mês quando o mês é mais curto. Sem fechamento/vencimento cadastrado,
+// a parcela não é alocada a nenhuma fatura (comportamento antigo é mantido).
+function clampDay(year,month,day){return Math.max(1,Math.min(day,new Date(year,month,0).getDate()));}
+function invoiceMonthLabel(dateString){const months=["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];return months[Number(String(dateString||"").slice(5,7))-1]+"/"+String(dateString||"").slice(0,4);}
+function invoiceDatesFor(card,dueDate){
+ const closing=Number(card&&card.closing),dueDay=Number(card&&card.due);
+ if(!closing||!dueDay||!/^\d{4}-\d{2}-\d{2}$/.test(String(dueDate||"")))return null;
+ const year=Number(dueDate.slice(0,4)),month=Number(dueDate.slice(5,7));
+ let closeYear=year,closeMonth=month;
+ if(dueDay<=closing){closeMonth--;if(closeMonth<1){closeMonth=12;closeYear--;}}
+ const closeDay=clampDay(closeYear,closeMonth,closing);
+ const closingDate=closeYear+"-"+String(closeMonth).padStart(2,"0")+"-"+String(closeDay).padStart(2,"0");
+ let dueYear=closeYear,dueMonth=closeMonth;
+ if(dueDay<=closing){dueMonth++;if(dueMonth>12){dueMonth=1;dueYear++;}}
+ const dueDayClamped=clampDay(dueYear,dueMonth,dueDay);
+ return {closing:closingDate,due:dueYear+"-"+String(dueMonth).padStart(2,"0")+"-"+String(dueDayClamped).padStart(2,"0")};
+}
+function groupCardInvoices(card,bills){
+ const map=new Map();
+ bills.filter(x=>x.cardId===card.id).forEach(bill=>{
+  const dates=invoiceDatesFor(card,bill.date);if(!dates)return;
+  if(!map.has(dates.closing))map.set(dates.closing,{closing:dates.closing,due:dates.due,items:[]});
+  map.get(dates.closing).items.push(bill);
+ });
+ const invoices=[...map.values()].sort((a,b)=>a.due.localeCompare(b.due)||a.closing.localeCompare(b.closing));
+ invoices.forEach(inv=>{
+  inv.items.sort((a,b)=>(a.date||"").localeCompare(b.date||"")||(Number(a.part)||0)-(Number(b.part)||0));
+  inv.total=inv.items.reduce((n,x)=>n+(Number(x.amount)||0),0);
+  inv.paidTotal=inv.items.filter(x=>x.paid).reduce((n,x)=>n+(Number(x.amount)||0),0);
+  inv.pendingTotal=Math.round((inv.total-inv.paidTotal)*100)/100;
+ });
+ return invoices;
+}
+function pickCurrentInvoice(invoices,today){
+ if(!invoices.length)return null;
+ return invoices.find(inv=>inv.due>=today||inv.pendingTotal>0)||invoices[invoices.length-1];
+}
+function invoiceBlockHTML(inv,label){
+ const items=inv.items.map(x=>'<div class="card-invoice-row"><div><strong>'+esc(x.title)+'</strong><small>Parcela '+x.part+'/'+x.count+' · Vencimento '+fmt(x.date)+'</small></div><div class="card-invoice-side"><b>'+money(x.amount)+'</b><span class="pill '+(x.paid?"paid":"")+'">'+(x.paid?"Pago":"Pendente")+'</span></div></div>').join("");
+ return '<div class="card-invoice"><div class="card-invoice-head"><div><small>'+label+'</small><strong>Fatura de '+invoiceMonthLabel(inv.closing)+'</strong></div><b>'+money(inv.total)+'</b></div><div class="card-invoice-meta"><span>Fecha '+fmt(inv.closing)+'</span><span>Vence '+fmt(inv.due)+'</span><span>Pago '+money(inv.paidTotal)+' · Pendente '+money(inv.pendingTotal)+'</span></div>'+items+'</div>';
+}
 function setView(v){
  if(!VALID_VIEWS.includes(v))v="home";
  activeView=v;
@@ -426,7 +472,14 @@ function render(){
   $("#addBudget").onclick=()=>openForm("budget");
  } else if(activeView==="cards"){
    main.innerHTML='<div class="view-title cards-view-title"><div><p class="eyebrow">CONTROLE DOS SEUS CARTÕES</p><h2>Meus cartões</h2></div><div class="cards-header-actions"><button class="secondary-button" id="addPurchase">＋ Compra</button><button class="primary" id="addCard">＋ Cartão</button></div></div><div class="cards-overview" id="cardsOverview"></div><nav class="cards-tabs" role="tablist" aria-label="Seções dos cartões"><button class="cards-tab" type="button" role="tab" aria-selected="false" data-cards-tab="visao">Visão geral <span id="cardsCount">0</span></button><button class="cards-tab" type="button" role="tab" aria-selected="false" data-cards-tab="compras">Compras vinculadas <span id="cardPurchasesCount">0</span></button></nav><section class="cards-tab-panel" data-cards-panel="visao" hidden><div id="cardsItems" class="cards-grid"></div></section><section class="cards-tab-panel" data-cards-panel="compras" hidden><section class="panel"><div class="panel-heading"><div><p class="eyebrow">ACOMPANHAMENTO DE COMPRAS</p><h2>Parcelas no cartão</h2><small class="muted">Compras e parcelas vinculadas aos seus cartões</small></div></div><div id="cardPurchases" class="list-area"></div></section></section>';
-   const drawCards=()=>{const allCardBills=db.bills.filter(x=>x.cardId);const totalLimit=db.cards.reduce((sum,c)=>sum+(Number(c.limit)||0),0);const totalUsed=db.cards.reduce((sum,c)=>sum+db.bills.filter(x=>x.cardId===c.id&&!x.paid).reduce((n,x)=>n+(Number(x.amount)||0),0),0);const available=Math.max(0,totalLimit-totalUsed);$("#cardsCount").textContent=db.cards.length;$("#cardPurchasesCount").textContent=allCardBills.length;$("#cardsOverview").innerHTML='<article class="cards-overview-card"><small>Limite total</small><strong>'+money(totalLimit)+'</strong></article><article class="cards-overview-card"><small>Em aberto</small><strong>'+money(totalUsed)+'</strong></article><article class="cards-overview-card"><small>Disponível estimado</small><strong>'+money(available)+'</strong></article>';$("#cardsItems").innerHTML=db.cards.length?db.cards.map(c=>{const limit=Number(c.limit)||0;const linked=db.bills.filter(x=>x.cardId===c.id);const used=linked.filter(x=>!x.paid).reduce((sum,x)=>sum+(Number(x.amount)||0),0);const free=Math.max(0,limit-used);const pct=limit>0?used/limit*100:0;return '<article class="card-box card-box-modern"><div class="card-box-top"><span class="card-chip" aria-hidden="true">▦</span><span class="card-box-caption">CARTÃO</span></div><h3>'+esc(c.title)+'</h3><div class="card-limit-label">Limite total</div><strong class="card-limit-value">'+money(limit)+'</strong><div class="card-progress"><span style="width:'+Math.min(100,pct)+'%"></span></div><div class="card-balance-grid"><div><small>Em aberto</small><b>'+money(used)+'</b></div><div><small>Disponível</small><b>'+money(free)+'</b></div></div><div class="card-dates"><span>Fecha dia <b>'+esc(c.closing)+'</b></span><span>Vence dia <b>'+esc(c.due)+'</b></span></div><div class="card-box-footer"><small>'+linked.length+' parcela(s) vinculada(s) · '+pct.toFixed(0)+'% do limite utilizado</small><button class="card-delete" data-delete-card="'+c.id+'">Excluir cartão</button></div></article>';}).join(""):'<div class="empty cards-empty"><strong>Nenhum cartão cadastrado</strong><span>Adicione seu cartão para acompanhar limite, compras e parcelas em um só lugar.</span><button class="primary" id="addFirstCard">＋ Cadastrar primeiro cartão</button></div>';$("#cardPurchases").innerHTML=allCardBills.length?allCardBills.slice().sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(x=>{const card=db.cards.find(c=>c.id===x.cardId);return '<article class="card-purchase-row"><div class="card-purchase-main"><strong>'+esc(x.title)+'</strong><small>'+(card?esc(card.title):"Cartão não encontrado")+' · Parcela '+x.part+'/'+x.count+'</small><small>Vencimento · '+fmt(x.date)+'</small></div><div class="card-purchase-side"><b>'+money(x.amount)+'</b><span class="pill '+(x.paid?"paid":"")+'">'+(x.paid?"Pago":"Pendente")+'</span></div></article>';}).join(""):'<div class="empty">Nenhuma compra vinculada a cartão. Ao registrar uma compra, selecione o cartão para acompanhar as parcelas aqui.</div>';};
+   const drawCards=()=>{const allCardBills=db.bills.filter(x=>x.cardId);const totalLimit=db.cards.reduce((sum,c)=>sum+(Number(c.limit)||0),0);const totalUsed=db.cards.reduce((sum,c)=>sum+db.bills.filter(x=>x.cardId===c.id&&!x.paid).reduce((n,x)=>n+(Number(x.amount)||0),0),0);const available=Math.max(0,totalLimit-totalUsed);$("#cardsCount").textContent=db.cards.length;$("#cardPurchasesCount").textContent=allCardBills.length;$("#cardsOverview").innerHTML='<article class="cards-overview-card"><small>Limite total</small><strong>'+money(totalLimit)+'</strong></article><article class="cards-overview-card"><small>Em aberto</small><strong>'+money(totalUsed)+'</strong></article><article class="cards-overview-card"><small>Disponível estimado</small><strong>'+money(available)+'</strong></article>';$("#cardsItems").innerHTML=db.cards.length?db.cards.map(c=>{const limit=Number(c.limit)||0;const linked=db.bills.filter(x=>x.cardId===c.id);const used=linked.filter(x=>!x.paid).reduce((sum,x)=>sum+(Number(x.amount)||0),0);const free=Math.max(0,limit-used);const pct=limit>0?used/limit*100:0;const invoices=groupCardInvoices(c,linked);let invoicesHtml="";
+    if(!Number(c.closing)||!Number(c.due))invoicesHtml='<p class="card-invoice-note">Cadastre o dia de fechamento e o dia de vencimento para ver as faturas deste cartão.</p>';
+    else if(!invoices.length)invoicesHtml='<p class="card-invoice-note">Nenhuma parcela vinculada a este cartão.</p>';
+    else{
+     const current=pickCurrentInvoice(invoices,today),currentIndex=invoices.indexOf(current),next=invoices[currentIndex+1]||null,others=invoices.filter((inv,i)=>i!==currentIndex&&i!==currentIndex+1);
+     invoicesHtml='<div class="card-invoices">'+invoiceBlockHTML(current,"Fatura atual")+(next?invoiceBlockHTML(next,"Próxima fatura"):"")+(others.length?'<details class="card-invoice-more"><summary>Outras faturas ('+others.length+')</summary>'+others.map(inv=>'<div class="card-invoice-row"><div><strong>Fatura de '+invoiceMonthLabel(inv.closing)+'</strong><small>Vence '+fmt(inv.due)+'</small></div><b>'+money(inv.total)+'</b></div>').join("")+'</details>':"")+'</div>';
+    }
+    return '<article class="card-box card-box-modern"><div class="card-box-top"><span class="card-chip" aria-hidden="true">▦</span><span class="card-box-caption">CARTÃO</span></div><h3>'+esc(c.title)+'</h3><div class="card-limit-label">Limite total</div><strong class="card-limit-value">'+money(limit)+'</strong><div class="card-progress"><span style="width:'+Math.min(100,pct)+'%"></span></div><div class="card-balance-grid"><div><small>Em aberto</small><b>'+money(used)+'</b></div><div><small>Disponível</small><b>'+money(free)+'</b></div></div><div class="card-dates"><span>Fecha dia <b>'+esc(c.closing)+'</b></span><span>Vence dia <b>'+esc(c.due)+'</b></span></div>'+invoicesHtml+'<div class="card-box-footer"><small>'+linked.length+' parcela(s) vinculada(s) · '+pct.toFixed(0)+'% do limite utilizado</small><button class="card-delete" data-delete-card="'+c.id+'">Excluir cartão</button></div></article>';}).join(""):'<div class="empty cards-empty"><strong>Nenhum cartão cadastrado</strong><span>Adicione seu cartão para acompanhar limite, compras e parcelas em um só lugar.</span><button class="primary" id="addFirstCard">＋ Cadastrar primeiro cartão</button></div>';$("#cardPurchases").innerHTML=allCardBills.length?allCardBills.slice().sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(x=>{const card=db.cards.find(c=>c.id===x.cardId);const invDates=card?invoiceDatesFor(card,x.date):null;return '<article class="card-purchase-row"><div class="card-purchase-main"><strong>'+esc(x.title)+'</strong><small>'+(card?esc(card.title):"Cartão não encontrado")+' · Parcela '+x.part+'/'+x.count+'</small><small>Vencimento · '+fmt(x.date)+'</small>'+(invDates?'<small>Fatura de '+invoiceMonthLabel(invDates.closing)+' · Vence '+fmt(invDates.due)+'</small>':"")+'</div><div class="card-purchase-side"><b>'+money(x.amount)+'</b><span class="pill '+(x.paid?"paid":"")+'">'+(x.paid?"Pago":"Pendente")+'</span></div></article>';}).join(""):'<div class="empty">Nenhuma compra vinculada a cartão. Ao registrar uma compra, selecione o cartão para acompanhar as parcelas aqui.</div>';};
    drawCards();
    $("#addCard").onclick=()=>openForm("card");$("#addPurchase").onclick=()=>openForm("purchase");const firstCard=$("#addFirstCard");if(firstCard)firstCard.onclick=()=>openForm("card");
  } else if(activeView==="backup"){

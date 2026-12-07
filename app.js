@@ -16,6 +16,7 @@ let activeView=readSavedView();
 let agendaSearch="",financeSearch="",financeCategory="Todos",financeStatus="all",cardsSearch="";
 const $=s=>document.querySelector(s);
 const money=n=>Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+function bindMoneyInputs(root){root.querySelectorAll("[data-money]").forEach(input=>{input.inputMode="decimal";input.autocomplete="off";input.addEventListener("input",()=>{const start=input.selectionStart,before=input.value;input.value=formatMoneyInput(before,false);try{const delta=input.value.length-before.length;input.setSelectionRange(Math.max(0,(start||0)+delta),Math.max(0,(start||0)+delta));}catch{}});input.addEventListener("blur",()=>{if(input.value)input.value=formatMoneyInput(input.value,true);});});}
 const fmt=d=>new Date(d+"T12:00:00").toLocaleDateString("pt-BR");
 function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function save(){localStorage.setItem(KEY,JSON.stringify(db));render();}

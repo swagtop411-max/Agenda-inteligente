@@ -405,6 +405,31 @@ async function syncNow(showUI){
    ["events","cards","bills","incomes"].forEach(t=>{db[t]=revertShared(db[t],cloudDb[t]);});
    const remoteDebtById=new Map(cloudDb.debts.map(x=>[String(x.id),x]));
    db.debts=db.debts.map(d=>{const remote=remoteDebtById.get(String(d.id));return remote&&remote.familyId?{...remote,payments:(remote.payments||[])}:d;});
+   /* H16 (resto): um registro compartilhado que só existe neste aparelho
+      (criado antes de virar viewer, ou vindo de um backup) não pode subir e
+      não pode ficar na base de comparação como se tivesse subido — ele vira
+      registro privado do próprio usuário e sincroniza como pessoal. O mesmo
+      vale para a dívida (os pagamentos herdam dela). E um familyId local que
+      a nuvem não confirma (registro pessoal no servidor) é descartado, para
+      o registro voltar a subir como pessoal em vez de ficar fantasma. */
+   const privatizeLocalOnlyShared=(localRows,remoteRows)=>{
+    const remoteById=new Map(remoteRows.map(x=>[String(x.id),x]));
+    localRows.forEach(x=>{
+     if(x.isPrivate)return;
+     const remote=remoteById.get(String(x.id));
+     /* Sem linha remota e com família (local, ou a ativa que o envio
+        carimbaria num registro novo): vira privado e sobe como pessoal. */
+     if(!remote&&(x.familyId||activeFamilyId)){x.isPrivate=true;x.familyId=null;}
+     else if(remote&&!remote.familyId&&x.familyId){x.familyId=null;}
+    });
+   };
+   ["events","cards","bills","incomes"].forEach(t=>privatizeLocalOnlyShared(db[t],cloudDb[t]));
+   db.debts.forEach(d=>{
+    if(d.isPrivate)return;
+    const remote=remoteDebtById.get(String(d.id));
+    if(!remote&&(d.familyId||activeFamilyId)){d.isPrivate=true;d.familyId=null;}
+    else if(remote&&!remote.familyId&&d.familyId){d.familyId=null;}
+   });
   }
   const newConflicts=[...detectConflicts(baselineBeforeSync,db,cloudDb),...mergeBudgets(cloudDb.budgets,cloudDb.budgetMeta,baselineBeforeSync?.budgets,db,tombstones)];
   let conflictsAdded=recordConflicts(newConflicts);

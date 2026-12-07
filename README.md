@@ -10,7 +10,7 @@ Esta é uma versão inicial funcional para testes individuais. Ela não é um ap
 - Painel inicial com resumo de compromissos, contas pendentes, despesas do mês e cartões cadastrados.
 - Cadastro de compromissos com data e horário.
 - Cadastro de contas e compras parceladas, gerando parcelas mensais automaticamente.
-- Cadastro de cartões com limite, fechamento e vencimento informativos.
+- Cadastro de cartões com limite, fechamento e vencimento, com as parcelas agrupadas em faturas conforme o dia de fechamento (fatura atual, próxima fatura e demais faturas, com itens e totais).
 - Marcação de parcelas como pagas.
 - Exclusão de compromissos, grupos de parcelas e cartões.
 - Backup dos dados em arquivo JSON e restauração de backup.
@@ -35,7 +35,7 @@ Não cadastre senhas bancárias, números completos de cartões, documentos pess
 - Não há sincronização em nuvem nem compartilhamento familiar.
 - Não há perfis, convites, papéis ou permissões.
 - Não há notificações agendadas em segundo plano.
-- O fechamento e vencimento do cartão são exibidos como dados informativos; as parcelas ainda não são calculadas conforme o ciclo real da fatura.
+- As faturas são calculadas a partir da data de vencimento de cada parcela e do dia de fechamento do cartão; a data exata da compra não é registrada.
 - O registro de compras parceladas cria parcelas mensais a partir do primeiro vencimento informado.
 - O limite disponível é uma estimativa simples baseada nas parcelas não pagas cadastradas, não uma integração com o banco ou emissor do cartão.
 
@@ -54,9 +54,8 @@ No Android, abra o endereço no Chrome e use o botão **Instalar** do aplicativo
 1. Criar backend e banco de dados com regras de acesso por usuário.
 2. Validar autenticação, URLs de redirecionamento, sincronização, exclusões e migração no dispositivo real.
 3. Finalizar família compartilhada com privacidade por registro e permissões.
-4. Desenvolver cálculo de faturas por data de fechamento e vencimento.
-5. Implementar notificações e lembretes confiáveis.
-6. Criar testes automatizados e avaliar empacotamento Android nativo.
+4. Implementar notificações e lembretes confiáveis.
+5. Criar testes automatizados e avaliar empacotamento Android nativo.
 
 ## Desenvolvimento
 
